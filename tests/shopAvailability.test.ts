@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DEFAULT_BOOKING_WINDOW_DAYS, SAVE_FAILED, blockedRanges, bookingWindowLabel, loadShopAvailability, runAvailabilityAction,
-  setDatesBlocked, validateBlockRange,
+  setDatesBlocked, setShopTimezone, timezoneChoices, validateBlockRange,
 } from '../src/lib/shopAvailability.ts'
 
 test('blocked dates are grouped into consecutive ranges', () => {
@@ -79,11 +79,11 @@ function fakeClient(results: { settings?: unknown; blocked?: unknown; rpc?: unkn
 
 test('loads one shop: its window (default when unset) and blocked dates from a date on', async () => {
   const { client, calls } = fakeClient({
-    settings: { data: { booking_window_days: 30 }, error: null },
+    settings: { data: { booking_window_days: 30, timezone: 'America/New_York' }, error: null },
     blocked: { data: [{ blocked_date: '2026-11-03' }, { blocked_date: '2026-11-04' }], error: null },
   })
   assert.deepEqual(await loadShopAvailability(client, 'shop-a', '2026-10-27'), {
-    data: { bookingWindowDays: 30, blockedDates: ['2026-11-03', '2026-11-04'] }, error: null,
+    data: { bookingWindowDays: 30, timezone: 'America/New_York', blockedDates: ['2026-11-03', '2026-11-04'] }, error: null,
   })
   const ops = (t: string) => calls.find((c) => c.table === t)!.ops.filter(([op]) => op === 'eq' || op === 'gte')
   assert.deepEqual(ops('shop_schedule_settings'), [['eq', 'shop_id', 'shop-a']])
@@ -91,7 +91,18 @@ test('loads one shop: its window (default when unset) and blocked dates from a d
 
   const unset = fakeClient({ settings: { data: null, error: null }, blocked: { data: [], error: null } })
   assert.deepEqual((await loadShopAvailability(unset.client, 'shop-b', '2026-10-27')).data,
-    { bookingWindowDays: DEFAULT_BOOKING_WINDOW_DAYS, blockedDates: [] }, 'shops without settings use the safe default')
+    { bookingWindowDays: DEFAULT_BOOKING_WINDOW_DAYS, timezone: 'UTC', blockedDates: [] }, 'shops without settings use the safe default')
+})
+
+test('setting the timezone calls the database function; choices include the current zone once', async () => {
+  const { client, rpcCalls } = fakeClient({ rpc: { data: { ok: true, timezone: 'America/New_York' }, error: null } })
+  assert.deepEqual(await setShopTimezone(client, 'shop-a', 'America/New_York'), { data: { ok: true, timezone: 'America/New_York' }, error: null })
+  assert.deepEqual(rpcCalls, [['set_schedule_timezone', { p_shop_id: 'shop-a', p_timezone: 'America/New_York' }]])
+
+  const ids = timezoneChoices('Europe/London', ['America/New_York', 'Asia/Tokyo', 'Europe/London']).map((z) => z.id)
+  assert.equal(ids[0], 'America/New_York')
+  assert.equal(new Set(ids).size, ids.length, 'no duplicates')
+  assert.ok(ids.includes('Europe/London') && ids.includes('Asia/Tokyo') && ids.includes('UTC'))
 })
 
 test('a failed load is an error, never "nothing blocked"', async () => {

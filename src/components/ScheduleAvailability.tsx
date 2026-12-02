@@ -1,9 +1,18 @@
 import { useState } from 'react'
 import { supabase } from '../lib/supabase'
 import {
-  BOOKING_WINDOW_CHOICES, bookingWindowLabel, blockedRanges, runAvailabilityAction, setBookingWindow, setDatesBlocked,
-  validateBlockRange, type ShopAvailability,
+  BOOKING_WINDOW_CHOICES, bookingWindowLabel, blockedRanges, customerBookingBounds, runAvailabilityAction, setBookingWindow,
+  setDatesBlocked, setShopTimezone, timezoneChoices, validateBlockRange, type ShopAvailability,
 } from '../lib/shopAvailability'
+
+// Every IANA zone the browser knows (ES2022 API; the common list otherwise).
+const browserTimezones = (): string[] => {
+  try {
+    return (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('timeZone') ?? []
+  } catch {
+    return []
+  }
+}
 import { formatDateOnly, formatDateRange, todayDateOnly } from '../lib/scheduleDates'
 import { AlertCircle, Ban, CalendarRange, Loader2, RefreshCw, Unlock } from 'lucide-react'
 
@@ -44,6 +53,7 @@ export default function ScheduleAvailability({ shopId, readOnly, availability, l
   }
 
   const changeWindow = (days: number) => run('window', () => setBookingWindow(supabase, shopId, days))
+  const changeTimezone = (timezone: string) => run('timezone', () => setShopTimezone(supabase, shopId, timezone))
 
   const changeBlocked = async (blocked: boolean) => {
     const problem = validateBlockRange(from, to, today)
@@ -64,6 +74,8 @@ export default function ScheduleAvailability({ shopId, readOnly, availability, l
   const choices = windowDays && !BOOKING_WINDOW_CHOICES.some((c) => c.days === windowDays)
     ? [...BOOKING_WINDOW_CHOICES, { days: windowDays, label: bookingWindowLabel(windowDays) }].sort((a, b) => a.days - b.days)
     : BOOKING_WINDOW_CHOICES
+  const zones = timezoneChoices(availability?.timezone ?? null, browserTimezones())
+  const bounds = availability ? customerBookingBounds(availability.timezone, availability.bookingWindowDays) : null
   const disabled = readOnly || !availability || !!busy
   const input = 'w-full min-w-0 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-100 [color-scheme:dark] focus:outline-none focus:border-cobalt-400 disabled:opacity-60'
   const btn = 'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
@@ -114,6 +126,25 @@ export default function ScheduleAvailability({ shopId, readOnly, availability, l
             {busy === 'window' && <Loader2 size={15} className="animate-spin text-slate-400 shrink-0" />}
           </div>
           <p className="text-[11px] text-slate-500 mt-1">Customers who need a later date are asked to message you through their quote.</p>
+
+          <label htmlFor="shop-timezone" className="block text-xs font-semibold text-slate-300 mb-1 mt-3">Shop time zone</label>
+          <div className="flex items-center gap-2">
+            <select
+              id="shop-timezone"
+              value={availability?.timezone ?? ''}
+              onChange={(e) => changeTimezone(e.target.value)}
+              disabled={disabled}
+              className={input}
+            >
+              {!availability && <option value="">Loading…</option>}
+              {zones.map((z) => <option key={z.id} value={z.id} className="bg-obsidian-900">{z.label}</option>)}
+            </select>
+            {busy === 'timezone' && <Loader2 size={15} className="animate-spin text-slate-400 shrink-0" />}
+          </div>
+          <p className="text-[11px] text-slate-500 mt-1">
+            "Tomorrow" starts at midnight here.
+            {bounds && <> Customers can book {formatDateOnly(bounds.earliest, { month: 'short', day: 'numeric' })} – {formatDateOnly(bounds.latest, { month: 'short', day: 'numeric', year: 'numeric' })}.</>}
+          </p>
         </div>
 
         <div className="min-w-0">

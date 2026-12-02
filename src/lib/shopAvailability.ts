@@ -31,7 +31,57 @@ export function bookingWindowLabel(days: number): string {
   return BOOKING_WINDOW_CHOICES.find((c) => c.days === days)?.label ?? `${days} days`
 }
 
-export type ShopAvailability = { bookingWindowDays: number; blockedDates: DateOnly[] }
+// Same default as schedule_shop_timezone() for shops without a setting: the
+// database's UTC date, which is how every shop behaved before timezones.
+export const DEFAULT_SHOP_TIMEZONE = 'UTC'
+
+// "Today" for customer booking is the shop's local date in this IANA zone.
+export type ShopAvailability = { bookingWindowDays: number; timezone: string; blockedDates: DateOnly[] }
+
+// Common US shop timezones first, then the current setting and any other
+// zone the browser knows.
+export const COMMON_TIMEZONES: { id: string; label: string }[] = [
+  { id: 'America/New_York', label: 'Eastern (New York)' },
+  { id: 'America/Chicago', label: 'Central (Chicago)' },
+  { id: 'America/Denver', label: 'Mountain (Denver)' },
+  { id: 'America/Phoenix', label: 'Arizona (Phoenix)' },
+  { id: 'America/Los_Angeles', label: 'Pacific (Los Angeles)' },
+  { id: 'America/Anchorage', label: 'Alaska (Anchorage)' },
+  { id: 'Pacific/Honolulu', label: 'Hawaii (Honolulu)' },
+  { id: 'UTC', label: 'UTC' },
+]
+
+export function timezoneLabel(id: string): string {
+  return COMMON_TIMEZONES.find((z) => z.id === id)?.label ?? id.replace(/_/g, ' ')
+}
+
+export function timezoneChoices(current: string | null, all: readonly string[] = []): { id: string; label: string }[] {
+  const seen = new Set(COMMON_TIMEZONES.map((z) => z.id))
+  const extra: string[] = []
+  for (const id of [current, ...[...all].sort()]) {
+    if (id && !seen.has(id)) {
+      seen.add(id)
+      extra.push(id)
+    }
+  }
+  return [...COMMON_TIMEZONES, ...extra.map((id) => ({ id, label: timezoneLabel(id) }))]
+}
+
+// The shop's local calendar date at `now` (schedule_shop_today()).
+export function shopLocalDate(timezone: string, now: Date = new Date()): DateOnly {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now)
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}`
+}
+
+// The customer booking window at `now`, mirroring schedule_calendar_bounds()
+// (the database is authoritative): shop-local tomorrow through shop-local
+// today + the window.
+export function customerBookingBounds(timezone: string, windowDays: number, now: Date = new Date()): { earliest: DateOnly; latest: DateOnly } {
+  const today = utc(shopLocalDate(timezone, now))
+  const at = (n: number) => new Date(today + n * DAY_MS).toISOString().slice(0, 10)
+  return { earliest: at(1), latest: at(windowDays) }
+}
 
 export type BlockedRange = { start: DateOnly; end: DateOnly }
 
@@ -90,15 +140,17 @@ export async function runAvailabilityAction(
 export async function loadShopAvailability(client: SupabaseClient, shopId: string, from: DateOnly): Promise<Result<ShopAvailability>> {
   try {
     const [settingsRes, blockedRes] = await Promise.all([
-      client.from('shop_schedule_settings').select('booking_window_days').eq('shop_id', shopId).maybeSingle(),
+      client.from('shop_schedule_settings').select('booking_window_days, timezone').eq('shop_id', shopId).maybeSingle(),
       client.from('shop_blocked_dates').select('blocked_date').eq('shop_id', shopId).gte('blocked_date', from)
         .order('blocked_date', { ascending: true }).limit(1000),
     ])
     if (settingsRes.error || blockedRes.error) return { data: null, error: (settingsRes.error ?? blockedRes.error)!.message }
-    const days = Number((settingsRes.data as { booking_window_days?: number } | null)?.booking_window_days)
+    const settings = settingsRes.data as { booking_window_days?: number; timezone?: string | null } | null
+    const days = Number(settings?.booking_window_days)
     return {
       data: {
         bookingWindowDays: Number.isFinite(days) && days > 0 ? days : DEFAULT_BOOKING_WINDOW_DAYS,
+        timezone: settings?.timezone || DEFAULT_SHOP_TIMEZONE,
         blockedDates: ((blockedRes.data ?? []) as { blocked_date: DateOnly }[]).map((r) => r.blocked_date),
       },
       error: null,
@@ -112,6 +164,12 @@ export async function setBookingWindow(client: SupabaseClient, shopId: string, d
   const { data, error } = await client.rpc('set_schedule_booking_window', { p_shop_id: shopId, p_days: days })
   if (error) return { data: null, error: error.message }
   return { data: data as { booking_window_days: number }, error: null }
+}
+
+export async function setShopTimezone(client: SupabaseClient, shopId: string, timezone: string): Promise<Result<{ timezone: string }>> {
+  const { data, error } = await client.rpc('set_schedule_timezone', { p_shop_id: shopId, p_timezone: timezone })
+  if (error) return { data: null, error: error.message }
+  return { data: data as { timezone: string }, error: null }
 }
 
 export async function setDatesBlocked(client: SupabaseClient, shopId: string, start: DateOnly, end: DateOnly, blocked: boolean): Promise<Result<{ changed: number }>> {
