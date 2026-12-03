@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { supabase, Shop, CustomPartBox } from '../lib/supabase'
 import { CUSTOMER_UPLOADS_BUCKET, customerUploadError, customerUploadObjectName, customerUploadRef, newUploadKey } from '../lib/customerPhotos'
+import { TRACE_DOT_PX, TRACE_FIRST_DOT_PX, isOnFirstPoint, traceDotTransform } from '../lib/tracingDots'
 import {
   Shield, ArrowLeft, ArrowRight, Upload, X, Plus, Send, User, Mail, Phone, MapPin, Calendar,
   Palette, Image as ImageIcon, AlertCircle, CheckCircle2, Trash2, Pencil, Car, Hash, Minus, RotateCcw,
@@ -202,8 +203,8 @@ export default function CustomBuildFlow({
       const p = pointFromEvent(e.clientX, e.clientY)
       if (drawMode === 'outline') {
         if (outlinePoints.length >= 3) {
-          const first = outlinePoints[0]
-          if (Math.abs(p.x - first.x) < 4 && Math.abs(p.y - first.y) < 4) {
+          const rect = overlayRef.current?.getBoundingClientRect()
+          if (rect && isOnFirstPoint(p, outlinePoints[0], rect.width, rect.height)) {
             finishOutline()
             return
           }
@@ -567,8 +568,14 @@ export default function CustomBuildFlow({
                   {outlinePoints.map((p, i) => (
                     <span
                       key={`pt-${i}`}
-                      className={`absolute rounded-full -translate-x-1/2 -translate-y-1/2 ${i === 0 ? 'w-3.5 h-3.5 bg-white ring-2 ring-cobalt-500' : 'w-2.5 h-2.5 bg-white'}`}
-                      style={{ left: `${p.x}%`, top: `${p.y}%` }}
+                      data-trace-dot={i}
+                      className={`absolute rounded-full pointer-events-none ${i === 0 ? 'bg-white ring-2 ring-cobalt-500' : 'bg-white ring-1 ring-obsidian-950/60'}`}
+                      style={{
+                        left: `${p.x}%`, top: `${p.y}%`,
+                        width: i === 0 ? TRACE_FIRST_DOT_PX : TRACE_DOT_PX,
+                        height: i === 0 ? TRACE_FIRST_DOT_PX : TRACE_DOT_PX,
+                        transform: traceDotTransform(zoom),
+                      }}
                     />
                   ))}
 
