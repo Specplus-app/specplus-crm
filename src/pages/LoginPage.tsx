@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { safeReturnPath } from '../lib/pushSupport'
-import { Mail, Lock, Eye, EyeOff, AlertCircle, User, Building2 } from 'lucide-react'
+import { Mail, Lock, Eye, EyeOff, AlertCircle, User, Building2, CheckCircle2 } from 'lucide-react'
+import { FORGOT_PASSWORD_PATH } from '../lib/passwordRecovery'
 
 type Props = { mode?: 'signin' | 'signup' }
 
@@ -11,6 +12,7 @@ export default function LoginPage({ mode = 'signin' }: Props) {
   const navigate = useNavigate()
   const location = useLocation()
   const returnTo = (location.state as { from?: unknown } | null)?.from
+  const notice = (location.state as { notice?: unknown } | null)?.notice
   const isSignUp = mode === 'signup'
   const [fullName, setFullName] = useState('')
   const [shopName, setShopName] = useState('')
@@ -92,6 +94,13 @@ export default function LoginPage({ mode = 'signin' }: Props) {
             </button>
           </div>
 
+          {!isSignUp && !error && typeof notice === 'string' && (
+            <div className="flex items-start gap-2 bg-emerald-950/40 border border-emerald-800 text-emerald-200 text-sm rounded-lg px-3 py-2.5 animate-fade-in" role="status">
+              <CheckCircle2 size={16} className="flex-shrink-0 mt-0.5" />
+              <span>{notice}</span>
+            </div>
+          )}
+
           {error && (
             <div className="flex items-start gap-2 bg-red-950/50 border border-red-800 text-red-300 text-sm rounded-lg px-3 py-2.5 animate-fade-in">
               <AlertCircle size={16} className="flex-shrink-0 mt-0.5" />
@@ -160,9 +169,20 @@ export default function LoginPage({ mode = 'signin' }: Props) {
           </div>
 
           <div>
-            <label htmlFor="password" className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2">
-              Password
-            </label>
+            <div className="flex items-center justify-between mb-2">
+              <label htmlFor="password" className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider">
+                Password
+              </label>
+              {!isSignUp && (
+                <button
+                  type="button"
+                  onClick={() => navigate(FORGOT_PASSWORD_PATH, { state: { email: email.trim() } })}
+                  className="text-xs text-brand-400 hover:text-brand-300 font-medium"
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
             <div className="relative">
               <Lock size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
               <input

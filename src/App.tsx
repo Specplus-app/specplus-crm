@@ -1,6 +1,8 @@
 import { Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { AuthProvider, useAuth } from './lib/auth'
 import LoginPage from './pages/LoginPage'
+import ForgotPasswordPage from './pages/ForgotPasswordPage'
+import ResetPasswordPage from './pages/ResetPasswordPage'
 import ShopDashboard from './pages/ShopDashboard'
 import LeadDetailPage from './pages/LeadDetailPage'
 import AdminDashboard from './pages/AdminDashboard'
@@ -38,6 +40,8 @@ function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<LoginPage mode="signup" />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/lead/:shopId" element={<LegacyLeadRedirect />} />
       <Route path="/customize/:shopId" element={<CustomerCustomizer />} />
       <Route path="/embed/vehicle/:vehicleId" element={<VehicleEmbed />} />
