@@ -1,7 +1,18 @@
 import { createClient } from '@supabase/supabase-js'
+import { RESET_PASSWORD_PATH, parseRecoveryUrl, shouldMoveToResetPage } from './passwordRecovery'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
+
+// The auth client consumes and clears a recovery redirect's hash while it
+// starts up, so keep a copy for the reset page to check against. A recovery
+// redirect that landed on another path is moved to the reset page first.
+if (shouldMoveToResetPage(window.location.pathname, window.location.hash, window.location.search)) {
+  window.history.replaceState(window.history.state, '', `${RESET_PASSWORD_PATH}${window.location.search}${window.location.hash}`)
+}
+export const initialRecoveryUrl = window.location.pathname === RESET_PASSWORD_PATH
+  ? parseRecoveryUrl(window.location.hash, window.location.search)
+  : ({ kind: 'none' } as const)
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
