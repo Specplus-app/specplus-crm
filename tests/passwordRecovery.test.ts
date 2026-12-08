@@ -1,23 +1,46 @@
 // CRM password recovery (src/lib/passwordRecovery.ts): which recovery links
-// unlock the new-password form, how expired/invalid links are reported, and
-// that the "forgot password" confirmation never reveals whether an account exists.
+// unlock the new-password form, how the form stays bound to the one Supabase
+// session the link created, how expired/invalid links are reported, and that
+// the "forgot password" confirmation never reveals whether an account exists.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 const {
   FORGOT_PASSWORD_PATH,
   RESET_PASSWORD_PATH,
+  authFailureFromResponse,
   forgotPasswordOutcome,
   isRecoverySessionError,
+  isSameRecoverySession,
+  parseRecoveryMarker,
   parseRecoveryUrl,
+  passwordUpdateRequest,
+  recoveryAccessToken,
+  recoveryBindingFor,
+  recoveryLogoutRequest,
   recoveryProblemMessage,
   recoveryRedirectUrl,
   resolveRecoveryState,
+  serializeRecoveryMarker,
   shouldMoveToResetPage,
   validateNewPassword,
 } = await import('../src/lib/passwordRecovery.ts')
 
-const recoveryHash = '#access_token=tok-123&expires_at=9999999999&expires_in=3600&refresh_token=r1&token_type=bearer&type=recovery'
+// Unsigned stand-ins for Supabase access tokens: only the claims matter here,
+// because the auth client has already verified any token the page compares.
+function token(sub: string, sessionId: string | undefined, nonce = 'a'): string {
+  const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+  const claims: Record<string, unknown> = { sub, role: 'authenticated', nonce }
+  if (sessionId !== undefined) claims.session_id = sessionId
+  return `${enc({ alg: 'HS256', typ: 'JWT' })}.${enc(claims)}.sig`
+}
+
+const alice = 'user-alice'
+const bob = 'user-bob'
+const recoveryToken = token(alice, 'sess-recovery')
+const recoverySession = { accessToken: recoveryToken, userId: alice }
+const binding = { userId: alice, sessionId: 'sess-recovery' }
+const recoveryHash = `#access_token=${recoveryToken}&expires_at=9999999999&expires_in=3600&refresh_token=r1&token_type=bearer&type=recovery`
 const expiredHash = '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired'
 
 test('recovery emails redirect to the reset page on the current origin', () => {
@@ -28,7 +51,7 @@ test('recovery emails redirect to the reset page on the current origin', () => {
 })
 
 test('a Supabase recovery redirect is recognised', () => {
-  assert.deepEqual(parseRecoveryUrl(recoveryHash, ''), { kind: 'recovery', accessToken: 'tok-123' })
+  assert.deepEqual(parseRecoveryUrl(recoveryHash, ''), { kind: 'recovery', accessToken: recoveryToken })
 })
 
 test('other sign-in redirects are not treated as recovery', () => {
@@ -51,58 +74,123 @@ test('expired or invalid links are read from the hash or the query string', () =
   })
 })
 
-test('a valid recovery link whose session Supabase accepted unlocks the form', () => {
+test('the binding is the session id from the access token, not just the user', () => {
+  assert.deepEqual(recoveryBindingFor(recoverySession), binding)
+  // A refreshed token for the same session keeps the same binding.
+  assert.deepEqual(recoveryBindingFor({ accessToken: token(alice, 'sess-recovery', 'refreshed'), userId: alice }), binding)
+  // Tokens without a session id, for another user, or malformed, cannot be bound.
+  assert.equal(recoveryBindingFor({ accessToken: token(alice, undefined), userId: alice }), null)
+  assert.equal(recoveryBindingFor({ accessToken: token(bob, 'sess-recovery'), userId: alice }), null)
+  assert.equal(recoveryBindingFor({ accessToken: 'not-a-jwt', userId: alice }), null)
+  assert.equal(recoveryBindingFor(null), null)
+})
+
+test('a valid recovery link whose session Supabase accepted unlocks the form for that session', () => {
   const url = parseRecoveryUrl(recoveryHash, '')
-  const state = resolveRecoveryState({ url, session: { accessToken: 'tok-123', userId: 'u1' }, rememberedUserId: null })
-  assert.deepEqual(state, { status: 'ready' })
+  assert.deepEqual(resolveRecoveryState({ url, session: recoverySession, remembered: null }), { status: 'ready', binding })
 })
 
 test('a recovery link Supabase rejected does not unlock the form, even for a signed-in user', () => {
   const url = parseRecoveryUrl(recoveryHash, '')
-  assert.deepEqual(
-    resolveRecoveryState({ url, session: null, rememberedUserId: null }),
-    { status: 'invalid', reason: 'invalid' },
-  )
+  assert.deepEqual(resolveRecoveryState({ url, session: null, remembered: null }), { status: 'invalid', reason: 'invalid' })
   // Supabase keeps an existing session when a URL token fails verification.
-  assert.deepEqual(
-    resolveRecoveryState({ url, session: { accessToken: 'normal-session', userId: 'u1' }, rememberedUserId: null }),
-    { status: 'invalid', reason: 'invalid' },
-  )
+  const normal = { accessToken: token(alice, 'sess-normal'), userId: alice }
+  assert.deepEqual(resolveRecoveryState({ url, session: normal, remembered: null }), { status: 'invalid', reason: 'invalid' })
 })
 
 test('an expired link asks for a fresh one', () => {
   const url = parseRecoveryUrl(expiredHash, '')
-  const state = resolveRecoveryState({ url, session: { accessToken: 'tok', userId: 'u1' }, rememberedUserId: 'u1' })
+  const state = resolveRecoveryState({ url, session: recoverySession, remembered: binding })
   assert.deepEqual(state, { status: 'invalid', reason: 'expired' })
   assert.match(recoveryProblemMessage('expired'), /expired/)
 })
 
 test('an unknown link error is reported as invalid', () => {
   const url = parseRecoveryUrl('#error=server_error&error_description=oops', '')
-  assert.deepEqual(resolveRecoveryState({ url, session: null, rememberedUserId: null }), { status: 'invalid', reason: 'invalid' })
+  assert.deepEqual(resolveRecoveryState({ url, session: null, remembered: null }), { status: 'invalid', reason: 'invalid' })
 })
 
 test('opening the reset page without a recovery link never shows the form', () => {
   const url = parseRecoveryUrl('', '')
-  assert.deepEqual(resolveRecoveryState({ url, session: null, rememberedUserId: null }), { status: 'invalid', reason: 'missing' })
+  assert.deepEqual(resolveRecoveryState({ url, session: null, remembered: null }), { status: 'invalid', reason: 'missing' })
   // An ordinary signed-in session is not enough.
+  const normal = { accessToken: token(alice, 'sess-normal'), userId: alice }
+  assert.deepEqual(resolveRecoveryState({ url, session: normal, remembered: null }), { status: 'invalid', reason: 'missing' })
+})
+
+test('reloading the reset page in the same tab keeps the same recovery session', () => {
+  const url = parseRecoveryUrl('', '')
+  const refreshed = { accessToken: token(alice, 'sess-recovery', 'refreshed'), userId: alice }
+  const remembered = parseRecoveryMarker(serializeRecoveryMarker(binding))
+  assert.deepEqual(remembered, binding)
+  assert.deepEqual(resolveRecoveryState({ url, session: refreshed, remembered }), { status: 'ready', binding })
+})
+
+test('the reload marker only accepts a full session binding', () => {
+  assert.equal(parseRecoveryMarker(null), null)
+  assert.equal(parseRecoveryMarker(''), null)
+  // The bare user id an earlier build stored is not enough.
+  assert.equal(parseRecoveryMarker(alice), null)
+  assert.equal(parseRecoveryMarker(JSON.stringify({ userId: alice })), null)
+  assert.equal(parseRecoveryMarker(JSON.stringify({ userId: alice, sessionId: '' })), null)
+})
+
+// Regression: switching accounts while the form is open.
+test('switching to another account while the form is open ends the recovery', () => {
+  const bobSession = { accessToken: token(bob, 'sess-bob'), userId: bob }
+  assert.equal(isSameRecoverySession(binding, bobSession), false)
+  // Submitting would have no token to send, so the update cannot reach Bob's session.
+  assert.equal(recoveryAccessToken(binding, bobSession), null)
+  // A reload with Bob signed in does not bring the form back either.
   assert.deepEqual(
-    resolveRecoveryState({ url, session: { accessToken: 'normal', userId: 'u1' }, rememberedUserId: null }),
+    resolveRecoveryState({ url: parseRecoveryUrl('', ''), session: bobSession, remembered: binding }),
     { status: 'invalid', reason: 'missing' },
   )
-  // A marker for another user does not carry over.
+  assert.match(recoveryProblemMessage('ended'), /signed in again/)
+})
+
+// Regression: signing back into the same account in a new session.
+test('signing back into the same account in a new session ends the recovery', () => {
+  const freshAlice = { accessToken: token(alice, 'sess-new-login'), userId: alice }
+  assert.equal(isSameRecoverySession(binding, freshAlice), false)
+  assert.equal(recoveryAccessToken(binding, freshAlice), null)
   assert.deepEqual(
-    resolveRecoveryState({ url, session: { accessToken: 'normal', userId: 'u1' }, rememberedUserId: 'u2' }),
+    resolveRecoveryState({ url: parseRecoveryUrl('', ''), session: freshAlice, remembered: binding }),
     { status: 'invalid', reason: 'missing' },
   )
 })
 
-test('reloading the reset page in the same tab keeps a verified recovery', () => {
-  const url = parseRecoveryUrl('', '')
-  assert.deepEqual(
-    resolveRecoveryState({ url, session: { accessToken: 'refreshed', userId: 'u1' }, rememberedUserId: 'u1' }),
-    { status: 'ready' },
-  )
+test('signing out while the form is open ends the recovery', () => {
+  assert.equal(isSameRecoverySession(binding, null), false)
+  assert.equal(recoveryAccessToken(binding, null), null)
+})
+
+test('submission uses only the bound session’s current token', () => {
+  const refreshedToken = token(alice, 'sess-recovery', 'refreshed')
+  assert.equal(recoveryAccessToken(binding, { accessToken: refreshedToken, userId: alice }), refreshedToken)
+
+  const req = passwordUpdateRequest({ supabaseUrl: 'https://proj.supabase.co/', anonKey: 'anon', accessToken: refreshedToken, password: 'new-secret' })
+  assert.equal(req.url, 'https://proj.supabase.co/auth/v1/user')
+  assert.equal(req.init.method, 'PUT')
+  assert.equal(req.init.headers.Authorization, `Bearer ${refreshedToken}`)
+  assert.equal(req.init.headers.apikey, 'anon')
+  assert.deepEqual(JSON.parse(req.init.body), { password: 'new-secret' })
+
+  const out = recoveryLogoutRequest({ supabaseUrl: 'https://proj.supabase.co', anonKey: 'anon', accessToken: refreshedToken })
+  assert.equal(out.url, 'https://proj.supabase.co/auth/v1/logout?scope=global')
+  assert.equal(out.init.headers.Authorization, `Bearer ${refreshedToken}`)
+})
+
+test('update failures from Supabase are mapped for the form', () => {
+  const gone = authFailureFromResponse(403, { code: 403, error_code: 'session_not_found', msg: 'Session from session_id claim in JWT does not exist' })
+  assert.equal(gone.code, 'session_not_found')
+  assert.equal(isRecoverySessionError(gone), true)
+
+  const same = authFailureFromResponse(422, { code: 422, error_code: 'same_password', msg: 'New password should be different from the old password.' })
+  assert.equal(isRecoverySessionError(same), false)
+  assert.equal(same.message, 'New password should be different from the old password.')
+
+  assert.match(authFailureFromResponse(500, null).message, /500/)
 })
 
 test('a recovery redirect that lands elsewhere is moved to the reset page', () => {

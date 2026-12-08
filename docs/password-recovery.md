@@ -18,19 +18,35 @@ migration or new secret is involved.
    and redirects to `/reset-password#access_token=…&type=recovery`.
 4. `/reset-password` shows the new-password form **only** when the browser's
    session is the one that recovery redirect delivered (same access token).
-   A reload in the same tab keeps working (a `sessionStorage` marker tied to the
-   user id). Opening the page any other way, even while signed in, does not
-   show the form.
+   The form is then bound to that **Supabase session** — the access token's
+   `session_id` claim plus the user id — not just to the user. Token refreshes
+   keep the same `session_id`; anything else ends the form with "Your password
+   reset session ended…" and a **Request a new reset link** button:
+   - signing out (in this or another tab),
+   - switching to another account while the form is open,
+   - signing back into the same account in a new session.
+
+   A reload in the same tab keeps working through a `sessionStorage` marker
+   that stores that `{ userId, sessionId }` pair; it only restores the form for
+   that exact session. Opening the page any other way, even while signed in,
+   does not show the form.
 5. Expired or already-used links arrive as
    `#error=access_denied&error_code=otp_expired…`; the page says the link has
    expired and offers **Request a new reset link** (back to `/forgot-password`).
    Any other link error, or a token Supabase rejected, is shown as "not valid"
    with the same button. If the recovery session expires before the form is
    submitted, the page switches to the same message.
-6. After `supabase.auth.updateUser({ password })` succeeds, the app signs the
-   user out (all sessions) and returns to `/login` with a success notice, so the
-   normal sign-in path (including pending self-signup shop setup) runs with the
-   new password.
+6. On submit the page re-reads the session and checks it is still the bound
+   one. It then sends `PUT /auth/v1/user` with **that session's own access
+   token**, not through the shared auth client, so the update cannot apply to
+   whichever session the client holds at that moment. If the session no longer
+   matches, nothing is sent and the form ends as above.
+7. After the update succeeds, the app calls `POST /auth/v1/logout?scope=global`
+   with the same token, which ends all of the user's sessions. It then clears
+   this tab's copy of the session, unless that copy now belongs to a different
+   account, and returns to `/login` with a success notice. The normal sign-in
+   path (including pending self-signup shop setup) then runs with the new
+   password.
 
 Safety net: if Supabase falls back to the project's **Site URL** (because the
 `redirectTo` was not allow-listed), a recovery redirect that lands on any other
@@ -95,7 +111,12 @@ entry belongs on that project.
    **Request a new reset link** button.
 5. Visiting `/reset-password` directly (signed in or out) shows the
    "open the link from your email" message, not the form.
-6. Normal sign-in, **Create Account**, and customer links
+6. With the reset form open, sign into a different account in a second tab:
+   the form switches to "Your password reset session ended…". Repeat with a
+   fresh link, signing back into the *same* account in the second tab: same
+   result. In both cases the original account's password is unchanged.
+7. Reloading the reset page in the same tab while the form is open keeps the form.
+8. Normal sign-in, **Create Account**, and customer links
    (`/<shopSlug>`, `/customize/<shopId>`, `/q/<token>`) behave as before.
 
 ## Notes

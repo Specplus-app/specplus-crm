@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Lock, Eye, EyeOff, AlertCircle } from 'lucide-react'
 import { supabase, initialRecoveryUrl } from '../lib/supabase'
@@ -7,34 +7,51 @@ import {
   FORGOT_PASSWORD_PATH,
   MIN_PASSWORD_LENGTH,
   RECOVERY_MARKER_KEY,
+  authFailureFromResponse,
   isRecoverySessionError,
+  isSameRecoverySession,
+  parseRecoveryMarker,
+  passwordUpdateRequest,
+  recoveryAccessToken,
+  recoveryLogoutRequest,
   recoveryProblemMessage,
   resolveRecoveryState,
+  serializeRecoveryMarker,
   validateNewPassword,
+  type LiveSession,
+  type RecoveryBinding,
+  type RecoveryProblem,
   type RecoveryState,
 } from '../lib/passwordRecovery'
 import AuthCard from '../components/AuthCard'
 
-function readMarker(): string | null {
-  try { return window.sessionStorage.getItem(RECOVERY_MARKER_KEY) } catch { return null }
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string
+
+function readMarker(): RecoveryBinding | null {
+  try { return parseRecoveryMarker(window.sessionStorage.getItem(RECOVERY_MARKER_KEY)) } catch { return null }
 }
 
-function writeMarker(userId: string | null) {
+function writeMarker(binding: RecoveryBinding | null) {
   try {
-    if (userId) window.sessionStorage.setItem(RECOVERY_MARKER_KEY, userId)
+    if (binding) window.sessionStorage.setItem(RECOVERY_MARKER_KEY, serializeRecoveryMarker(binding))
     else window.sessionStorage.removeItem(RECOVERY_MARKER_KEY)
   } catch { /* storage unavailable: a reload will just ask for a new link */ }
+}
+
+function liveSession(session: { access_token: string; user: { id: string } } | null | undefined): LiveSession | null {
+  return session ? { accessToken: session.access_token, userId: session.user.id } : null
 }
 
 export default function ResetPasswordPage() {
   const { session } = useAuth()
   const navigate = useNavigate()
-  // Decided once, from the session the app finished loading with (AppRoutes
-  // waits for that) and the URL Supabase redirected to.
+  // Decided from the session the app finished loading with (AppRoutes waits
+  // for that) and the URL Supabase redirected to; bound to that one session.
   const [state, setState] = useState<RecoveryState>(() => resolveRecoveryState({
     url: initialRecoveryUrl,
-    session: session ? { accessToken: session.access_token, userId: session.user.id } : null,
-    rememberedUserId: readMarker(),
+    session: liveSession(session),
+    remembered: readMarker(),
   }))
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -42,31 +59,70 @@ export default function ResetPasswordPage() {
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
+  const endRecovery = (reason: RecoveryProblem) => {
+    writeMarker(null)
+    setSubmitting(false)
+    setState({ status: 'invalid', reason })
+  }
+
   useEffect(() => {
-    if (state.status === 'ready' && session) writeMarker(session.user.id)
-    // Only the first decision matters; later token refreshes change the session object.
-  }, [state.status])
+    if (state.status === 'ready') writeMarker(state.binding)
+    else if (state.status === 'invalid') writeMarker(null)
+  }, [state])
+
+  // Token refreshes keep the same session id; signing out, switching account
+  // (in this or another tab) or signing in again does not.
+  // Set once the password is saved, so our own sign-out is not reported as a lost session.
+  const completed = useRef(false)
+  useEffect(() => {
+    if (completed.current) return
+    if (state.status === 'ready' && !isSameRecoverySession(state.binding, liveSession(session))) {
+      endRecovery('ended')
+    }
+  }, [session, state])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (state.status !== 'ready') return
+    const binding = state.binding
     const problem = validateNewPassword(password, confirm)
     if (problem) { setError(problem); return }
     setError(null)
     setSubmitting(true)
-    const { error: updateError } = await supabase.auth.updateUser({ password })
-    if (updateError) {
+
+    // Re-read the session right before sending and use only the bound
+    // session's own token, so the update cannot land on another session.
+    const { data: { session: current } } = await supabase.auth.getSession()
+    const accessToken = recoveryAccessToken(binding, liveSession(current))
+    if (!accessToken) { endRecovery('ended'); return }
+
+    const request = passwordUpdateRequest({ supabaseUrl: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY, accessToken, password })
+    let response: Response
+    try {
+      response = await fetch(request.url, request.init)
+    } catch {
       setSubmitting(false)
-      if (isRecoverySessionError(updateError)) {
-        writeMarker(null)
-        setState({ status: 'invalid', reason: 'expired' })
-        return
-      }
-      setError(updateError.message)
+      setError('We could not reach the server. Check your connection and try again.')
       return
     }
+    if (!response.ok) {
+      const failure = authFailureFromResponse(response.status, await response.json().catch(() => null))
+      if (isRecoverySessionError(failure)) { endRecovery('expired'); return }
+      setSubmitting(false)
+      setError(failure.message)
+      return
+    }
+
+    completed.current = true
+    // End every session of this user, starting from the recovery one, so the
+    // new password is needed to get back in.
+    const logout = recoveryLogoutRequest({ supabaseUrl: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY, accessToken })
+    await fetch(logout.url, logout.init).catch(() => null)
     writeMarker(null)
-    // End the recovery session everywhere so the new password is needed to get back in.
-    await supabase.auth.signOut()
+    // Clear this tab's copy of the recovery session; never touch a session
+    // that belongs to a different account.
+    const { data: { session: after } } = await supabase.auth.getSession()
+    if (!after || after.user.id === binding.userId) await supabase.auth.signOut({ scope: 'local' })
     navigate('/login', { replace: true, state: { notice: 'Your password has been updated. Sign in with your new password.' } })
   }
 
