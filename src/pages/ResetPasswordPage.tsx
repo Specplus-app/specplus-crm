@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Lock, Eye, EyeOff, AlertCircle } from 'lucide-react'
+import { Lock, Eye, EyeOff, AlertCircle, KeyRound } from 'lucide-react'
 import { supabase, initialRecoveryUrl } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import {
@@ -24,6 +24,7 @@ import {
   type RecoveryState,
 } from '../lib/passwordRecovery'
 import AuthCard from '../components/AuthCard'
+import { isInsufficientAalError, mfaErrorMessage, normalizeTotpCode, passwordChangeNeedsCode } from '../lib/adminMfa'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string
@@ -44,7 +45,7 @@ function liveSession(session: { access_token: string; user: { id: string } } | n
 }
 
 export default function ResetPasswordPage() {
-  const { session } = useAuth()
+  const { session, assurance } = useAuth()
   const navigate = useNavigate()
   // Decided from the session the app finished loading with (AppRoutes waits
   // for that) and the URL Supabase redirected to; bound to that one session.
@@ -58,6 +59,12 @@ export default function ResetPasswordPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  // Accounts with an authenticator (admins) must also enter a code: Supabase
+  // Auth refuses a password change from a password-only (aal1) session, so a
+  // reset link alone can never get around the second factor.
+  const [code, setCode] = useState('')
+  const [serverAskedForCode, setServerAskedForCode] = useState(false)
+  const askCode = serverAskedForCode || passwordChangeNeedsCode(assurance)
 
   const endRecovery = (reason: RecoveryProblem) => {
     writeMarker(null)
@@ -87,14 +94,38 @@ export default function ResetPasswordPage() {
     const binding = state.binding
     const problem = validateNewPassword(password, confirm)
     if (problem) { setError(problem); return }
+    const digits = askCode ? normalizeTotpCode(code) : null
+    if (askCode && !digits) { setError('Enter the 6-digit code from your authenticator app.'); return }
     setError(null)
     setSubmitting(true)
 
     // Re-read the session right before sending and use only the bound
     // session's own token, so the update cannot land on another session.
     const { data: { session: current } } = await supabase.auth.getSession()
-    const accessToken = recoveryAccessToken(binding, liveSession(current))
+    let accessToken = recoveryAccessToken(binding, liveSession(current))
     if (!accessToken) { endRecovery('ended'); return }
+
+    if (digits) {
+      // Verifying upgrades this same session (same session id) to aal2.
+      const { data: list, error: listError } = await supabase.auth.mfa.listFactors()
+      const factors = (list?.all ?? []).filter((f) => f.factor_type === 'totp' && f.status === 'verified')
+      let verifyError: { message?: string; code?: string; status?: number } | null = listError ?? (factors.length ? null : { message: 'No authenticator is set up for this account.' })
+      for (const factor of factors) {
+        const { error: attemptError } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code: digits })
+        verifyError = attemptError
+        if (!attemptError || attemptError.code !== 'mfa_verification_failed') break
+      }
+      if (verifyError) {
+        if (isRecoverySessionError(verifyError)) { endRecovery('expired'); return }
+        setSubmitting(false)
+        setCode('')
+        setError(mfaErrorMessage(verifyError))
+        return
+      }
+      const { data: { session: upgraded } } = await supabase.auth.getSession()
+      accessToken = recoveryAccessToken(binding, liveSession(upgraded))
+      if (!accessToken) { endRecovery('ended'); return }
+    }
 
     const request = passwordUpdateRequest({ supabaseUrl: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY, accessToken, password })
     let response: Response
@@ -109,6 +140,11 @@ export default function ResetPasswordPage() {
       const failure = authFailureFromResponse(response.status, await response.json().catch(() => null))
       if (isRecoverySessionError(failure)) { endRecovery('expired'); return }
       setSubmitting(false)
+      if (isInsufficientAalError(failure)) {
+        setServerAskedForCode(true)
+        setError('This account uses an authenticator app. Enter its current code to set a new password.')
+        return
+      }
       setError(failure.message)
       return
     }
@@ -211,6 +247,30 @@ export default function ResetPasswordPage() {
             />
           </div>
         </div>
+        {askCode && (
+          <div>
+            <label htmlFor="reset-totp-code" className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2">
+              Authenticator code
+            </label>
+            <div className="relative">
+              <KeyRound size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+              <input
+                id="reset-totp-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                required
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={7}
+                className={inputClass}
+                placeholder="123456"
+              />
+            </div>
+            <p className="text-xs text-zinc-600 mt-2">
+              Your account uses two-step sign-in. Lost your authenticator? Ask another SpecPlus admin or the platform owner to reset it.
+            </p>
+          </div>
+        )}
         <button
           type="submit"
           disabled={submitting}

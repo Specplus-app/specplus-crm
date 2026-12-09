@@ -2,11 +2,26 @@
 // Behaviour is driven by globalThis.__supabaseMock, set by each test.
 function query(table, state) {
   const filters = {}
-  const matching = () => (state.tables[table] ?? []).filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v))
+  let limit = Infinity
+  const matching = () => (state.tables[table] ?? []).filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v)).slice(0, limit)
   const builder = {
     select: () => builder,
     eq: (column, value) => { filters[column] = value; return builder },
-    maybeSingle: async () => ({ data: matching()[0] ?? null, error: null }),
+    limit: (n) => { limit = n; return builder },
+    // update(values).eq(...) records the change in state.updates.
+    update: (values) => ({
+      eq: async (column, value) => {
+        ;(state.updates ??= []).push({ table, values, where: { [column]: value } })
+        return { data: null, error: null }
+      },
+    }),
+    // Like PostgREST: more than one matching row is an error with no data.
+    maybeSingle: async () => {
+      const rows = matching()
+      return rows.length > 1
+        ? { data: null, error: { message: 'JSON object requested, multiple (or no) rows returned' } }
+        : { data: rows[0] ?? null, error: null }
+    },
     // Awaiting the builder itself returns every matching row.
     then: (resolve, reject) => Promise.resolve({ data: matching(), error: null }).then(resolve, reject),
   }
@@ -22,6 +37,21 @@ export function createClient(_url, key, options = {}) {
       getUser: async (token) => {
         const user = state.users[token]
         return user ? { data: { user }, error: null } : { data: { user: null }, error: { message: 'invalid' } }
+      },
+      verifyOtp: async (params) => {
+        ;(state.authCalls ??= []).push({ name: 'verifyOtp', params, isAdmin })
+        return { data: { session: { access_token: 'impersonated-access', refresh_token: 'impersonated-refresh' }, user: { id: 'target' } }, error: null }
+      },
+      // Service-role Auth admin API: records each call.
+      admin: {
+        createUser: async (params) => {
+          ;(state.authCalls ??= []).push({ name: 'createUser', params, isAdmin })
+          return { data: { user: { id: 'new-user', email: params.email } }, error: null }
+        },
+        generateLink: async (params) => {
+          ;(state.authCalls ??= []).push({ name: 'generateLink', params, isAdmin })
+          return { data: { properties: { hashed_token: 'hashed' } }, error: null }
+        },
       },
     },
     from: (table) => {

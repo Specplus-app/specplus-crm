@@ -70,10 +70,12 @@ export async function applyMigrations(db, { from, before } = {}) {
 }
 
 // Runs fn in a transaction as an API caller, the way PostgREST would:
-// who = { role: 'anon' } | { role: 'service_role' } | { role: 'authenticated', id }.
+// who = { role: 'anon' } | { role: 'service_role' } | { role: 'authenticated', id, aal? }.
+// aal is the session's authenticator assurance level claim: Supabase Auth puts
+// 'aal1' (password only) or 'aal2' (verified MFA factor) in every user token.
 export async function as(db, who, fn) {
   return db.transaction(async (tx) => {
-    const claims = who.role === 'authenticated' ? { role: 'authenticated', sub: who.id } : { role: who.role }
+    const claims = who.role === 'authenticated' ? { role: 'authenticated', sub: who.id, aal: who.aal ?? 'aal1' } : { role: who.role }
     await tx.query(
       `SELECT set_config('request.jwt.claims', $1, true), set_config('request.jwt.claim.sub', $2, true), set_config('request.jwt.claim.role', $3, true)`,
       [JSON.stringify(claims), who.id ?? '', claims.role],

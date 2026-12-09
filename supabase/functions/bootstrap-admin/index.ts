@@ -19,14 +19,21 @@ Deno.serve(async (req: Request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     })
 
-    // Check if any admin already exists
-    const { data: existingAdmins } = await adminClient
+    // Only usable while no admin exists. maybeSingle() errored (data = null)
+    // once there were two or more admins, which let this create another admin
+    // with no MFA check; a failed lookup now also refuses.
+    const { data: existingAdmins, error: adminLookupError } = await adminClient
       .from('profiles')
       .select('id')
       .eq('role', 'admin')
-      .maybeSingle()
+      .limit(1)
 
-    if (existingAdmins) {
+    if (adminLookupError) {
+      return new Response(JSON.stringify({ error: 'Could not check for existing admins' }), {
+        status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+    if ((existingAdmins ?? []).length > 0) {
       return new Response(JSON.stringify({ error: 'Admin already exists. Use the admin panel.' }), {
         status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })

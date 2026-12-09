@@ -13,7 +13,9 @@ const ids: Record<string, string> = {}
 
 const anon = { role: 'anon' }
 const service = { role: 'service_role' }
-const staff = (key: string) => ({ role: 'authenticated', id: ids[key] })
+// Admins here use an MFA-verified (aal2) session, as the app requires; the
+// password-only admin case is covered in adminMfa.db.test.ts.
+const staff = (key: string) => ({ role: 'authenticated', id: ids[key], aal: key === 'admin' ? 'aal2' : 'aal1' })
 const rand = () => Math.random().toString(36).slice(2, 10)
 
 function isoDay(offset: number): string {

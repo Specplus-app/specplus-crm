@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, useCallback, ReactNode } from 'react'
 import { Session, User } from '@supabase/supabase-js'
 import { supabase, Profile } from './supabase'
+import { assuranceFromSession, type Assurance } from './adminMfa'
 
 type AuthContextValue = {
   session: Session | null
@@ -8,6 +9,8 @@ type AuthContextValue = {
   profile: Profile | null
   loading: boolean
   profileLoading: boolean
+  // Authenticator (MFA) level of the current session; admins need 'aal2'.
+  assurance: Assurance
   signIn: (email: string, password: string) => Promise<{ error: string | null }>
   signUp: (fullName: string, shopName: string, email: string, password: string) => Promise<{ error: string | null }>
   signOut: () => Promise<void>
@@ -152,8 +155,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfile(null)
   }, [])
 
+  const assurance = useMemo(() => assuranceFromSession(session), [session])
+
   return (
-    <AuthContext.Provider value={{ session, user, profile, loading, profileLoading, signIn, signUp, signOut, refreshProfile }}>
+    <AuthContext.Provider value={{ session, user, profile, loading, profileLoading, assurance, signIn, signUp, signOut, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   )

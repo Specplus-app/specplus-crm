@@ -93,7 +93,9 @@ export default function AppShell() {
         { label: 'Notifications', path: '/dashboard/notifications', icon: Bell },
       ]
   // Shown apart from the daily navigation.
-  const secondaryNavItems = isAdmin ? [] : [{ label: 'Settings', path: '/dashboard/settings', icon: Settings }]
+  const secondaryNavItems = isAdmin
+    ? [{ label: 'Sign-in security', path: '/admin/security', icon: Shield }]
+    : [{ label: 'Settings', path: '/dashboard/settings', icon: Settings }]
 
   const isActive = (path: string) =>
     path === '/admin'
