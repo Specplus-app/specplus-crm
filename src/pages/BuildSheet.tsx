@@ -4,7 +4,7 @@ import { supabase, BuildSheet as BuildSheetRecord, PartEntry, formatCurrency, ge
 import { AlertCircle, Layers, Clock, Package, Palette, X } from 'lucide-react'
 import { classifyBuildLink } from '../lib/buildSheetShare'
 import { useCustomerPhotos } from '../lib/customerPhotos'
-import { isPinBox, pinLabelTransform, pinNumbers } from '../lib/photoPins'
+import { isPinBox, pinNumbers } from '../lib/photoPins'
 import PhotoPin from '../components/PhotoPin'
 
 // What get_shared_build_sheet() returns: customer-facing fields only.
@@ -71,17 +71,17 @@ function PhotoLabels({ boxes, pinNos }: { boxes: PartEntry[]; pinNos: Map<string
           y={p.box!.y}
           number={pinNos.get(p.id)}
           color={p.type === 'new' ? 'rgb(37,99,235)' : 'rgb(5,150,105)'}
+          label={`${p.name}${p.price > 0 ? ` · ${formatCurrency(p.price)}` : ''}`}
           title={p.name}
         />
       ))}
-      {boxes.map((p) => {
+      {boxes.filter((p) => !isPinBox(p.box)).map((p) => {
         const anchor = anchorFor(p)
-        const pin = isPinBox(p.box)
         return (
           <span
             key={`lbl-${p.id}`}
             className="absolute whitespace-nowrap text-[10px] font-semibold px-1.5 py-0.5 rounded bg-obsidian-950/90 text-white border border-white/10 pointer-events-none"
-            style={{ left: `${anchor.x}%`, top: `${anchor.y}%`, ...(pin ? { transform: pinLabelTransform(1), transformOrigin: '0 0' } : { transform: 'translateY(-115%)' }) }}
+            style={{ left: `${anchor.x}%`, top: `${anchor.y}%`, transform: 'translateY(-115%)' }}
           >
             {p.name}{p.price > 0 ? ` \u00b7 ${formatCurrency(p.price)}` : ''}
           </span>

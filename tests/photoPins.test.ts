@@ -1,10 +1,10 @@
 // Customer photo pins (src/lib/photoPins.ts): a "Tap to Mark" pin is a
-// zero-size box, numbered in part order, drawn at a fixed on-screen size, and
-// only a clean single tap (never a pan or pinch) drops one.
+// zero-size box, numbered in part order, drawn as a small dot centered on the
+// spot, and only a clean single tap (never a pan or pinch) drops one.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-const { PIN_PX, PIN_MIN_PX, PIN_TAP_SLOP_PX, PIN_TAP_MAX_MS, isPinBox, isPinTap, pinBox, pinLabelTransform, pinNumbers, pinTransform, pinVisiblePx } =
+const { PIN_DOT_MAX_PX, PIN_DOT_MIN_PX, PIN_HIT_PX, PIN_TAP_SLOP_PX, PIN_TAP_MAX_MS, isPinBox, isPinTap, pinBox, pinDotPx, pinLabelOffset, pinNumbers, pinTransform } =
   await import('../src/lib/photoPins.ts')
 const { customBuildPartEntries } = await import('../src/lib/customBuildParts.ts')
 
@@ -40,33 +40,42 @@ test('pins are numbered 1..n in part order, skipping other parts', () => {
   assert.deepEqual([...pinNumbers(parts.filter((p) => p.id !== 'a'))], [['d', 1], ['f', 2]])
 })
 
-test('pin marker keeps its tip on the spot and a fixed on-screen size at any zoom', () => {
-  assert.equal(pinTransform(1), 'translate(-50%, -100%) scale(1)')
-  assert.equal(pinTransform(4), 'translate(-50%, -100%) scale(0.25)')
-  assert.equal(pinTransform(0), 'translate(-50%, -100%) scale(1)')
-  assert.match(pinLabelTransform(2), /^scale\(0\.5\) translate\(\d+px, -\d+px\)$/)
+test('pin marker is centered on the spot and sized in screen pixels at any zoom', () => {
+  assert.equal(pinTransform(1), 'translate(-50%, -50%) scale(1)')
+  assert.equal(pinTransform(4), 'translate(-50%, -50%) scale(0.25)')
+  assert.equal(pinTransform(0), 'translate(-50%, -50%) scale(1)')
 })
 
-test('visible pin is small at fit-to-screen and grows modestly with zoom, capped at full size', () => {
-  assert.equal(PIN_MIN_PX, 20)
-  assert.equal(PIN_PX, 28)
-  assert.equal(pinVisiblePx(1), 20)
-  assert.equal(pinVisiblePx(1.5), 22)
-  assert.equal(pinVisiblePx(2), 24)
-  assert.equal(pinVisiblePx(3), 28)
-  assert.equal(pinVisiblePx(5), 28)
+test('dot is 6px at fit-to-screen and grows only slightly with zoom', () => {
+  assert.equal(PIN_DOT_MIN_PX, 6)
+  assert.equal(PIN_DOT_MAX_PX, 10)
+  assert.equal(pinDotPx(1), 6)
+  assert.equal(pinDotPx(2), 8)
+  assert.equal(pinDotPx(3), 10)
+  assert.equal(pinDotPx(5), 10)
   // Never below the fit-to-screen size, even for bad zoom values.
-  assert.equal(pinVisiblePx(0), 20)
-  assert.equal(pinVisiblePx(-2), 20)
+  assert.equal(pinDotPx(0), 6)
+  assert.equal(pinDotPx(-2), 6)
   // Never shrinks as the customer zooms in.
   let prev = 0
-  for (let z = 1; z <= 5; z += 0.25) { assert.ok(pinVisiblePx(z) >= prev); prev = pinVisiblePx(z) }
+  for (let z = 1; z <= 5; z += 0.25) { assert.ok(pinDotPx(z) >= prev); prev = pinDotPx(z) }
 })
 
-test('label sits beside the visible pin at each zoom', () => {
-  // 20px pin at fit-to-screen: 13px right, 25px up. 28px pin from 3x on: 17px right, 35px up (then unscaled by 1/zoom).
-  assert.equal(pinLabelTransform(1), 'scale(1) translate(13px, -25px)')
-  assert.equal(pinLabelTransform(4), 'scale(0.25) translate(17px, -35px)')
+test('clickable area is much larger than the dot at every zoom', () => {
+  for (const z of [1, 2, 3, 5]) assert.ok(PIN_HIT_PX >= pinDotPx(z) * 2.5, `zoom ${z}`)
+})
+
+test('number label sits just beside the dot, never over it', () => {
+  // Label's bottom-left corner, in screen px right of and above the spot.
+  assert.deepEqual(pinLabelOffset(1), { x: 5, y: 5 })
+  assert.deepEqual(pinLabelOffset(3), { x: 7, y: 7 })
+  for (const z of [1, 1.5, 2, 3, 5]) {
+    const r = pinDotPx(z) / 2
+    const o = pinLabelOffset(z)
+    // Entirely past the dot's right and top edges, and close to it.
+    assert.ok(o.x > r && o.y > r, `zoom ${z}`)
+    assert.ok(o.x - r <= 3 && o.y - r <= 3, `zoom ${z}`)
+  }
 })
 
 test('a short, still, single-finger tap drops a pin', () => {

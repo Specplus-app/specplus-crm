@@ -1,48 +1,67 @@
-import { PIN_PX, pinTransform, pinVisiblePx } from '../lib/photoPins'
+import { PIN_HIT_PX, pinDotPx, pinLabelOffset, pinTransform } from '../lib/photoPins'
 
-// Numbered map-pin marker for a customer "Tap to Mark" pin. Its bottom tip sits
-// on the pinned spot (x/y in photo %). The outer box is a fixed PIN_PX-wide
-// target on screen at every zoom; the visible pin inside it is smaller at
-// fit-to-screen and grows with zoom (pinVisiblePx). Pass the zoom of the layer
-// it sits in; 1 when the photo is not zoomed.
+// Marker for a customer "Tap to Mark" pin: a small dot centered on the exact
+// spot (x/y in photo %), with its number (and the part name, when given) in a
+// compact label just beside it, so a small part stays visible. The outer box is
+// a PIN_HIT_PX square centered on the spot: the tap/click target where the pin
+// is clickable, much larger than the dot. Everything is sized in screen pixels
+// at every zoom; pass the zoom of the layer it sits in (1 when not zoomed).
+// 'rgb(r,g,b)' -> 'rgba(r,g,b,0.3)'; other color formats are used as given.
+function translucent(color: string): string {
+  const m = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(color)
+  return m ? `rgba(${m[1]},${m[2]},${m[3]},0.3)` : color
+}
+
 export default function PhotoPin({
-  x, y, number, color, zoom = 1, title, onClick,
+  x, y, number, color, zoom = 1, label, title, onClick,
 }: {
   x: number
   y: number
   number: number | undefined
   color: string
   zoom?: number
+  label?: string
   title?: string
   onClick?: () => void
 }) {
+  const dot = pinDotPx(zoom)
+  const offset = pinLabelOffset(zoom)
   const style: React.CSSProperties = {
     left: `${x}%`,
     top: `${y}%`,
-    width: PIN_PX,
-    height: PIN_PX * 1.25,
+    width: PIN_HIT_PX,
+    height: PIN_HIT_PX,
     transform: pinTransform(zoom),
-    transformOrigin: '50% 100%',
   }
-  const visible = pinVisiblePx(zoom)
   const body = (
-    <svg
-      viewBox="0 0 28 35"
-      width={visible}
-      height={visible * 1.25}
-      aria-hidden="true"
-      className="absolute bottom-0 left-1/2 -translate-x-1/2"
-      style={{ overflow: 'visible', filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.6))' }}
-    >
-      <path d="M14 34 C14 34 2 21.5 2 13.5 A12 12 0 0 1 26 13.5 C26 21.5 14 34 14 34 Z" fill={color} stroke="white" strokeWidth={2} />
-      <text x="14" y="18" textAnchor="middle" fontSize={number != null && number >= 10 ? 11 : 14} fontWeight={700} fill="white" fontFamily="system-ui, sans-serif">
-        {number ?? ''}
-      </text>
-    </svg>
+    <>
+      <span
+        data-pin-dot
+        className="absolute left-1/2 top-1/2 rounded-full"
+        style={{
+          width: dot,
+          height: dot,
+          transform: 'translate(-50%, -50%)',
+          // See-through center with a solid edge: the dot marks the exact spot
+          // while a tiny part under it (emblem, side marker) still shows through.
+          backgroundColor: translucent(color),
+          border: `1.5px solid ${color}`,
+          boxShadow: '0 0 0 1px rgba(255,255,255,0.9), 0 0 1px 1.5px rgba(0,0,0,0.45)',
+        }}
+      />
+      <span
+        data-pin-label
+        className="absolute inline-flex items-stretch whitespace-nowrap rounded overflow-hidden text-[10px] leading-[14px] font-semibold text-white shadow-[0_1px_2px_rgba(0,0,0,0.6)] ring-1 ring-black/40"
+        style={{ left: `calc(50% + ${offset.x}px)`, bottom: `calc(50% + ${offset.y}px)` }}
+      >
+        <span className="px-1 min-w-[14px] text-center font-bold tabular-nums" style={{ backgroundColor: color }}>{number ?? ''}</span>
+        {label && <span className="px-1 bg-zinc-950/90">{label}</span>}
+      </span>
+    </>
   )
   if (onClick) {
     return (
-      <button type="button" data-photo-pin={number} onClick={onClick} title={title} aria-label={title} className="absolute p-0 cursor-pointer" style={style}>
+      <button type="button" data-photo-pin={number} onClick={onClick} title={title} aria-label={title} className="absolute p-0 bg-transparent cursor-pointer" style={style}>
         {body}
       </button>
     )

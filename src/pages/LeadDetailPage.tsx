@@ -13,7 +13,7 @@ import PreconfiguredBuildEditor from '../components/PreconfiguredBuildEditor'
 import BuildSheetShareControl from '../components/BuildSheetShareControl'
 import LegacyPhotoSharing from '../components/LegacyPhotoSharing'
 import { STAFF_PHOTO_ACCESS, useCustomerPhotos } from '../lib/customerPhotos'
-import { isPinBox, pinLabelTransform, pinNumbers } from '../lib/photoPins'
+import { isPinBox, pinNumbers } from '../lib/photoPins'
 import PhotoPin from '../components/PhotoPin'
 import { ArrowLeft, Mail, Phone, MapPin, Calendar, DollarSign, Package, Send, User, Clock, Layers, Palette, Image as ImageIcon, Pencil, PencilRuler, type LucideIcon } from 'lucide-react'
 
@@ -70,21 +70,19 @@ function PhotoOverlays({ boxes, pinNos, onPick }: { boxes: PartEntry[]; pinNos: 
           y={p.box!.y}
           number={pinNos.get(p.id)}
           color={p.type === 'new' ? 'rgb(37,99,235)' : 'rgb(5,150,105)'}
+          label={`${p.name}${p.priced ? ` · ${formatCurrency(p.price)}` : ''}`}
           title={`Pin ${pinNos.get(p.id) ?? ''}: ${p.name} — click to price`}
           onClick={() => onPick(p)}
         />
       ))}
-      {boxes.map((p) => {
+      {boxes.filter((p) => !isPinBox(p.box)).map((p) => {
         const priced = !!p.priced
-        const pin = isPinBox(p.box)
         return (
           <button
             key={`lbl-${p.id}`}
             onClick={() => onPick(p)}
             className="absolute whitespace-nowrap text-[10px] font-semibold px-1.5 py-0.5 rounded bg-zinc-900/90 text-white hover:bg-zinc-900 transition-colors"
-            style={pin
-              ? { left: `${p.box!.x}%`, top: `${p.box!.y}%`, transform: pinLabelTransform(1), transformOrigin: '0 0' }
-              : { left: `${p.box!.x}%`, top: `${Math.max(0, p.box!.y)}%`, transform: 'translateY(-115%)' }}
+            style={{ left: `${p.box!.x}%`, top: `${Math.max(0, p.box!.y)}%`, transform: 'translateY(-115%)' }}
           >
             {p.name}{priced ? ` · ${formatCurrency(p.price)}` : ''}
           </button>

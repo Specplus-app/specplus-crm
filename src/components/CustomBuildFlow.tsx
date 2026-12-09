@@ -2,7 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { supabase, Shop, CustomPartBox } from '../lib/supabase'
 import { CUSTOMER_UPLOADS_BUCKET, customerUploadError, customerUploadObjectName, customerUploadRef, newUploadKey } from '../lib/customerPhotos'
 import { TRACE_DOT_PX, TRACE_FIRST_DOT_PX, isOnFirstPoint, traceDotTransform } from '../lib/tracingDots'
-import { isPinBox, isPinTap, pinBox, pinLabelTransform, pinNumbers } from '../lib/photoPins'
+import { isPinBox, isPinTap, pinBox, pinNumbers } from '../lib/photoPins'
 import PhotoPin from './PhotoPin'
 import { type CustomBuildItem, customBuildPartEntries } from '../lib/customBuildParts'
 import {
@@ -565,20 +565,15 @@ export default function CustomBuildFlow({
                     )}
                   </svg>
 
-                  {viewItems.map((it) => {
-                    const pin = isPinBox(it.box)
-                    return (
-                      <span
-                        key={`lbl-${it.id}`}
-                        className="absolute whitespace-nowrap text-[11px] font-semibold px-1.5 py-0.5 rounded bg-obsidian-950/90 text-white border border-white/20 pointer-events-none"
-                        style={pin
-                          ? { left: `${it.box.x}%`, top: `${it.box.y}%`, transform: pinLabelTransform(zoom), transformOrigin: '0 0' }
-                          : { left: `${it.box.x}%`, top: `${Math.max(0, it.box.y)}%`, transform: 'translateY(-115%)' }}
-                      >
-                        {it.name}
-                      </span>
-                    )
-                  })}
+                  {viewItems.filter((it) => !isPinBox(it.box)).map((it) => (
+                    <span
+                      key={`lbl-${it.id}`}
+                      className="absolute whitespace-nowrap text-[11px] font-semibold px-1.5 py-0.5 rounded bg-obsidian-950/90 text-white border border-white/20 pointer-events-none"
+                      style={{ left: `${it.box.x}%`, top: `${Math.max(0, it.box.y)}%`, transform: 'translateY(-115%)' }}
+                    >
+                      {it.name}
+                    </span>
+                  ))}
 
                   {viewItems.filter((it) => isPinBox(it.box)).map((it) => (
                     <PhotoPin
@@ -588,6 +583,7 @@ export default function CustomBuildFlow({
                       number={pinNos.get(it.id)}
                       color={it.type === 'new' ? 'rgb(37,99,235)' : 'rgb(5,150,105)'}
                       zoom={zoom}
+                      label={it.name}
                       title={it.name}
                     />
                   ))}

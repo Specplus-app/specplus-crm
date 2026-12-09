@@ -9,20 +9,37 @@
 import type { CustomPartBox } from './supabase'
 
 /**
- * Pin marker width in screen pixels (height is 1.25x). The visible pin is
- * PIN_MIN_PX at fit-to-screen zoom so it covers little of the photo, and grows
- * modestly as the customer zooms in, up to PIN_PX at PIN_FULL_SIZE_ZOOM.
- * PIN_PX is also the size of the tap target wherever a pin is clickable.
+ * A pin is drawn as a small dot centered on the tapped spot, so even a small
+ * part (an emblem, a side marker) stays visible around it. The dot is
+ * PIN_DOT_MIN_PX across at fit-to-screen zoom and grows slightly as the
+ * customer zooms in, up to PIN_DOT_MAX_PX at PIN_DOT_FULL_SIZE_ZOOM. Its number
+ * sits in a compact label beside it, never on top of the spot.
  */
-export const PIN_PX = 28
-export const PIN_MIN_PX = 20
-export const PIN_FULL_SIZE_ZOOM = 3
+export const PIN_DOT_MIN_PX = 6
+export const PIN_DOT_MAX_PX = 10
+export const PIN_DOT_FULL_SIZE_ZOOM = 3
 
-/** Visible pin width (screen px) at a zoom level. */
-export function pinVisiblePx(zoom: number): number {
+/** Clickable area (screen px, square, centered on the spot): much larger than the dot. */
+export const PIN_HIT_PX = 28
+
+/** Gap (screen px) between the dot's edge and its number label. */
+export const PIN_LABEL_GAP_PX = 2
+
+/** Visible dot diameter (screen px) at a zoom level. */
+export function pinDotPx(zoom: number): number {
   const z = zoom > 1 ? zoom : 1
-  const t = Math.min(1, (z - 1) / (PIN_FULL_SIZE_ZOOM - 1))
-  return Math.round((PIN_MIN_PX + (PIN_PX - PIN_MIN_PX) * t) * 10) / 10
+  const t = Math.min(1, (z - 1) / (PIN_DOT_FULL_SIZE_ZOOM - 1))
+  return Math.round((PIN_DOT_MIN_PX + (PIN_DOT_MAX_PX - PIN_DOT_MIN_PX) * t) * 10) / 10
+}
+
+/**
+ * Where the number label's bottom-left corner sits, in screen px from the
+ * pinned spot (x right, y up): just past the dot's upper-right edge, so the
+ * label never covers the dot or the spot under it.
+ */
+export function pinLabelOffset(zoom: number): { x: number; y: number } {
+  const r = pinDotPx(zoom) / 2
+  return { x: r + PIN_LABEL_GAP_PX, y: r + PIN_LABEL_GAP_PX }
 }
 
 /**
@@ -64,25 +81,14 @@ export function pinNumbers(parts: { id: string; box?: CustomPartBox | null }[]):
 }
 
 /**
- * CSS transform for a pin marker placed at its point (left/top) inside a layer
- * scaled by `zoom`. Use with transform-origin "50% 100%": the marker's bottom
- * tip sits exactly on the point and the marker keeps the same on-screen size at
- * every zoom level. The visible pin inside it is sized with pinVisiblePx.
+ * CSS transform for a pin's hit area placed at its point (left/top) inside a
+ * layer scaled by `zoom`: centers it on the point and cancels the layer's zoom,
+ * so the dot inside stays centered on the spot and everything in it is sized
+ * in screen pixels (pinDotPx, pinLabelOffset) at every zoom.
  */
 export function pinTransform(zoom: number): string {
   const z = zoom > 0 ? zoom : 1
-  return `translate(-50%, -100%) scale(${1 / z})`
-}
-
-/**
- * CSS transform for a part's name label anchored at its pin's point: beside the
- * pin's head instead of covering it, at the same on-screen size at every zoom.
- * Use with transform-origin "0 0".
- */
-export function pinLabelTransform(zoom: number): string {
-  const z = zoom > 0 ? zoom : 1
-  const px = pinVisiblePx(z)
-  return `scale(${1 / z}) translate(${Math.round(px / 2 + 3)}px, -${Math.round(px * 1.25)}px)`
+  return `translate(-50%, -50%) scale(${1 / z})`
 }
 
 /**
