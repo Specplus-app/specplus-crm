@@ -2,6 +2,9 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { supabase, Shop, CustomPartBox } from '../lib/supabase'
 import { CUSTOMER_UPLOADS_BUCKET, customerUploadError, customerUploadObjectName, customerUploadRef, newUploadKey } from '../lib/customerPhotos'
 import { TRACE_DOT_PX, TRACE_FIRST_DOT_PX, isOnFirstPoint, traceDotTransform } from '../lib/tracingDots'
+import { isPinBox, isPinTap, pinBox, pinLabelTransform, pinNumbers } from '../lib/photoPins'
+import PhotoPin from './PhotoPin'
+import { type CustomBuildItem, customBuildPartEntries } from '../lib/customBuildParts'
 import {
   Shield, ArrowLeft, ArrowRight, Upload, X, Plus, Send, User, Mail, Phone, MapPin, Calendar,
   Palette, Image as ImageIcon, AlertCircle, CheckCircle2, Trash2, Pencil, Car, Hash, Minus, RotateCcw,
@@ -9,14 +12,16 @@ import {
 
 const US_STATES = ['AL','AK','AZ','AR','CA','CO','CT','DE','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY']
 
-type CustomItem = {
-  id: string
-  name: string
-  type: 'new' | 'send'
-  notes: string
-  reference_image_path: string | null
-  box: CustomPartBox
-}
+type DrawMode = 'pin' | 'box' | 'outline'
+
+// Customer-facing marking tools; Tap to Mark is the default.
+const DRAW_MODES: { mode: DrawMode; label: string }[] = [
+  { mode: 'pin', label: 'Tap to Mark' },
+  { mode: 'box', label: 'Draw a Box' },
+  { mode: 'outline', label: 'Trace an Outline' },
+]
+
+type CustomItem = CustomBuildItem
 
 // The bucket is private: visitors cannot read uploads back, so the flow
 // previews each file it uploaded from a local object URL.
@@ -64,7 +69,7 @@ export default function CustomBuildFlow({
   const [draft, setDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const [pendingBox, setPendingBox] = useState<CustomPartBox | null>(null)
   const [editingItem, setEditingItem] = useState<CustomItem | null>(null)
-  const [drawMode, setDrawMode] = useState<'box' | 'outline'>('box')
+  const [drawMode, setDrawMode] = useState<DrawMode>('pin')
   const [outlinePoints, setOutlinePoints] = useState<{ x: number; y: number }[]>([])
   const drawStart = useRef<{ x: number; y: number } | null>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
@@ -72,6 +77,9 @@ export default function CustomBuildFlow({
   const pointers = useRef<Map<number, { x: number; y: number }>>(new Map())
   const pinchRef = useRef<{ dist: number; zoom: number } | null>(null)
   const panStart = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
+  // Tap to Mark: the gesture that may drop a pin when it ends. A second finger
+  // (pinch) or movement past the tap slop (pan) means it never does.
+  const tapRef = useRef<{ pointerId: number; x: number; y: number; at: number; multiTouch: boolean } | null>(null)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [isTracing, setIsTracing] = useState(false)
@@ -98,6 +106,7 @@ export default function CustomBuildFlow({
   const activePath = activeView === 'front' ? frontPath : rearPath
   const activeUrl = previewUrl(activePath)
   const viewItems = items.filter((it) => it.box.view === activeView)
+  const pinNos = pinNumbers(items)
 
   const clampPan = (x: number, y: number, z: number) => {
     const vp = viewportRef.current
@@ -193,9 +202,20 @@ export default function CustomBuildFlow({
     if (pointers.current.size === 2) {
       const pts = Array.from(pointers.current.values())
       pinchRef.current = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), zoom }
+      if (tapRef.current) tapRef.current.multiTouch = true
       drawStart.current = null
       panStart.current = null
       setDraft(null)
+      return
+    }
+    if (pointers.current.size > 2 && tapRef.current) tapRef.current.multiTouch = true
+    if (isTracing && drawMode === 'pin') {
+      // Pans like browsing; only a clean single tap (checked on release) drops a pin.
+      e.preventDefault()
+      tapRef.current = pointers.current.size === 1
+        ? { pointerId: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, multiTouch: false }
+        : null
+      panStart.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y }
       return
     }
     if (isTracing) {
@@ -235,17 +255,29 @@ export default function CustomBuildFlow({
       setDraft({ x: Math.min(s.x, p.x), y: Math.min(s.y, p.y), w: Math.abs(p.x - s.x), h: Math.abs(p.y - s.y) })
       return
     }
-    if (!isTracing && panStart.current) {
+    if ((!isTracing || drawMode === 'pin') && panStart.current) {
       const dx = e.clientX - panStart.current.x
       const dy = e.clientY - panStart.current.y
       setPan(clampPan(panStart.current.panX + dx, panStart.current.panY + dy, zoom))
     }
   }
 
-  const onPointerUp = (e: React.PointerEvent) => {
+  const onPointerUp = (e: React.PointerEvent, cancelled = false) => {
     pointers.current.delete(e.pointerId)
     if (pointers.current.size < 2) pinchRef.current = null
     if (pointers.current.size === 0) panStart.current = null
+    const tap = tapRef.current
+    if (tap && tap.pointerId === e.pointerId) {
+      tapRef.current = null
+      if (
+        !cancelled && isTracing && drawMode === 'pin' && pointers.current.size === 0 &&
+        isPinTap({ start: tap, end: { x: e.clientX, y: e.clientY }, durationMs: e.timeStamp - tap.at, multiTouch: tap.multiTouch })
+      ) {
+        setPendingBox(pinBox(activeView, pointFromEvent(e.clientX, e.clientY)))
+        setIsTracing(false)
+      }
+      return
+    }
     if (isTracing && drawMode === 'box' && drawStart.current) {
       const d = draft
       drawStart.current = null
@@ -295,17 +327,7 @@ export default function CustomBuildFlow({
       is_custom: true,
       front_image_url: frontPath,
       rear_image_url: rearPath,
-      selected_parts: items.map((it) => ({
-        id: it.id,
-        name: it.name,
-        type: it.type,
-        price: 0,
-        priced: false,
-        highlight_color: it.type === 'new' ? 'blue' : 'green',
-        notes: it.notes.trim() || null,
-        reference_image_path: it.reference_image_path,
-        box: it.box,
-      })),
+      selected_parts: customBuildPartEntries(items),
       parts_total: 0,
       shipping_total: 0,
       grand_total: 0,
@@ -392,7 +414,7 @@ export default function CustomBuildFlow({
 
         <h2 className="text-xl font-bold mb-1 text-white">Build from your own photos</h2>
         <p className="text-sm text-slate-400 mb-6">
-          Upload a front 3/4 and a rear photo of your truck, then draw a box over each area you want done.
+          Upload a front 3/4 and a rear photo of your truck, then mark each part you want done.
         </p>
 
         {uploadError && (
@@ -444,6 +466,7 @@ export default function CustomBuildFlow({
         {/* Draw area */}
         {(frontPath || rearPath) && (
           <>
+            <h2 className="text-lg font-bold mb-3 text-white">Mark Your Parts</h2>
             <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
               <div className="flex items-center gap-2">
                 {(['front', 'rear'] as const).map((v) => {
@@ -467,15 +490,17 @@ export default function CustomBuildFlow({
                   {isTracing ? (
                     <>
                       <div className="flex items-center gap-1 bg-obsidian-900/60 border border-white/10 rounded-lg p-1">
-                        {(['box', 'outline'] as const).map((m) => (
+                        {DRAW_MODES.map(({ mode: m, label }) => (
                           <button
                             key={m}
+                            type="button"
+                            aria-pressed={drawMode === m}
                             onClick={() => { setDrawMode(m); setOutlinePoints([]); setDraft(null) }}
-                            className={`px-3 py-1.5 rounded-md text-xs font-medium capitalize transition-colors ${
+                            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                               drawMode === m ? 'bg-cobalt-600 text-white' : 'text-slate-400 hover:text-slate-200'
                             }`}
                           >
-                            {m === 'box' ? 'Box' : 'Trace Outline'}
+                            {label}
                           </button>
                         ))}
                       </div>
@@ -492,7 +517,7 @@ export default function CustomBuildFlow({
                       className="flex items-center gap-1.5 bg-metallic-gradient text-white text-sm font-semibold rounded-xl px-4 py-2 shadow-glow-blue hover:brightness-110 transition-all"
                     >
                       <Plus size={16} />
-                      Trace New Part
+                      Mark a Part
                     </button>
                   )}
                 </div>
@@ -505,11 +530,12 @@ export default function CustomBuildFlow({
                 <img src={activeUrl} alt={`${activeView} view`} className="w-full h-auto block pointer-events-none" draggable={false} />
                 <div
                   ref={overlayRef}
+                  data-draw-mode={isTracing ? drawMode : 'browse'}
                   className={`absolute inset-0 touch-none ${isTracing ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
                   onPointerDown={onPointerDown}
                   onPointerMove={onPointerMove}
                   onPointerUp={onPointerUp}
-                  onPointerCancel={onPointerUp}
+                  onPointerCancel={(e) => onPointerUp(e, true)}
                 >
                   <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none">
                     {viewItems.filter((it) => it.box.points && it.box.points.length >= 3).map((it) => {
@@ -539,17 +565,34 @@ export default function CustomBuildFlow({
                     )}
                   </svg>
 
-                  {viewItems.map((it) => (
-                    <span
-                      key={`lbl-${it.id}`}
-                      className="absolute whitespace-nowrap text-[11px] font-semibold px-1.5 py-0.5 rounded bg-obsidian-950/90 text-white border border-white/20 pointer-events-none"
-                      style={{ left: `${it.box.x}%`, top: `${Math.max(0, it.box.y)}%`, transform: 'translateY(-115%)' }}
-                    >
-                      {it.name}
-                    </span>
+                  {viewItems.map((it) => {
+                    const pin = isPinBox(it.box)
+                    return (
+                      <span
+                        key={`lbl-${it.id}`}
+                        className="absolute whitespace-nowrap text-[11px] font-semibold px-1.5 py-0.5 rounded bg-obsidian-950/90 text-white border border-white/20 pointer-events-none"
+                        style={pin
+                          ? { left: `${it.box.x}%`, top: `${it.box.y}%`, transform: pinLabelTransform(zoom), transformOrigin: '0 0' }
+                          : { left: `${it.box.x}%`, top: `${Math.max(0, it.box.y)}%`, transform: 'translateY(-115%)' }}
+                      >
+                        {it.name}
+                      </span>
+                    )
+                  })}
+
+                  {viewItems.filter((it) => isPinBox(it.box)).map((it) => (
+                    <PhotoPin
+                      key={`pin-${it.id}`}
+                      x={it.box.x}
+                      y={it.box.y}
+                      number={pinNos.get(it.id)}
+                      color={it.type === 'new' ? 'rgb(37,99,235)' : 'rgb(5,150,105)'}
+                      zoom={zoom}
+                      title={it.name}
+                    />
                   ))}
 
-                  {viewItems.filter((it) => !(it.box.points && it.box.points.length >= 3)).map((it) => {
+                  {viewItems.filter((it) => !isPinBox(it.box) && !(it.box.points && it.box.points.length >= 3)).map((it) => {
                     const isNew = it.type === 'new'
                     return (
                       <div
@@ -658,7 +701,9 @@ export default function CustomBuildFlow({
             {activeUrl && (
               <p className="text-xs text-slate-500 text-center mb-6">
                 {!isTracing
-                  ? 'Pinch or scroll to zoom, drag to move around. Tap "Trace New Part" to mark a part.'
+                  ? 'Pinch or scroll to zoom, drag to move around. Tap "+ Mark a Part" to mark a part.'
+                  : drawMode === 'pin'
+                    ? 'Tap the part you want customized to drop a numbered pin. Pinch to zoom and drag to move around first if you need to.'
                   : drawMode === 'box'
                     ? 'Drag on the photo to draw a box over a part you want done.'
                     : 'Tap around the part to drop points, then tap the first point (or "Finish outline") to close the shape.'}
@@ -676,6 +721,15 @@ export default function CustomBuildFlow({
                 <div key={it.id} className="flex items-start justify-between gap-3 bg-white/5 rounded-lg p-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
+                      {pinNos.has(it.id) && (
+                        <span
+                          className={`flex-shrink-0 w-5 h-5 rounded-full text-[11px] font-bold text-white flex items-center justify-center ${it.type === 'new' ? 'bg-blue-600' : 'bg-emerald-600'}`}
+                          title={`Pin ${pinNos.get(it.id)}`}
+                          aria-label={`Pin ${pinNos.get(it.id)}`}
+                        >
+                          {pinNos.get(it.id)}
+                        </span>
+                      )}
                       <span className="text-sm font-medium truncate text-slate-100">{it.name}</span>
                       <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${it.type === 'new' ? 'bg-blue-500/15 text-blue-300' : 'bg-emerald-500/15 text-emerald-300'}`}>
                         {it.type === 'new' ? 'Buy New' : 'Paint Mine'}
