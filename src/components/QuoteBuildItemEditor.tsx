@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { CustomPartBox, PartEntry, formatCurrency } from '../lib/supabase'
 import { QuotePartOverlays, partsOnView } from './QuoteVehiclePhotos'
+import { pinNumbers } from '../lib/photoPins'
 import { Check, Square, Spline, Undo2, X } from 'lucide-react'
 
 type View = 'front' | 'rear'
@@ -200,7 +201,7 @@ export default function QuoteBuildItemEditor({
                 <div className="relative rounded-lg overflow-hidden border border-zinc-200 bg-zinc-50 select-none">
                   {activeUrl && <img src={activeUrl} alt={activeView} className="w-full h-auto block pointer-events-none" draggable={false} />}
                   {/* Existing quote items for context */}
-                  <QuotePartOverlays parts={partsOnView(existingParts, activeView)} />
+                  <QuotePartOverlays parts={partsOnView(existingParts, activeView)} pinNos={pinNumbers(existingParts)} />
                   <div
                     ref={overlayRef}
                     className={`absolute inset-0 ${area ? '' : 'cursor-crosshair'}`}

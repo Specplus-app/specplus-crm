@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { PartEntry, formatCurrency, getHighlightColor, shapedPartsOnView, svgPathAnchor } from '../lib/supabase'
 import { X } from 'lucide-react'
+import { isPinBox, pinNumbers } from '../lib/photoPins'
+import PhotoPin from './PhotoPin'
 
 type View = 'front' | 'rear'
 
@@ -16,7 +18,9 @@ export function partsOnView(parts: PartEntry[], view: View): PartEntry[] {
   return [...parts.filter((p) => p.box?.view === view), ...shapedPartsOnView(parts.filter((p) => !p.box), view)]
 }
 
-export function QuotePartOverlays({ parts }: { parts: PartEntry[] }) {
+// pinNos: numbers for customer pins, from the full part list (pinNumbers), so a
+// pin keeps the number the customer saw on either photo.
+export function QuotePartOverlays({ parts, pinNos }: { parts: PartEntry[]; pinNos: Map<string, number> }) {
   return (
     <>
       <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -51,7 +55,7 @@ export function QuotePartOverlays({ parts }: { parts: PartEntry[] }) {
       </svg>
       {parts.map((p) => {
         const box = p.box
-        if (!box || (box.points && box.points.length >= 3)) return null
+        if (!box || isPinBox(box) || (box.points && box.points.length >= 3)) return null
         const color = p.type === 'new' ? 'rgb(96,165,250)' : 'rgb(52,211,153)'
         return (
           <div
@@ -66,7 +70,18 @@ export function QuotePartOverlays({ parts }: { parts: PartEntry[] }) {
           />
         )
       })}
-      {parts.map((p) => {
+      {parts.filter((p) => isPinBox(p.box)).map((p) => (
+        <PhotoPin
+          key={`pin-${p.id}`}
+          x={p.box!.x}
+          y={p.box!.y}
+          number={pinNos.get(p.id)}
+          color={p.type === 'new' ? 'rgb(37,99,235)' : 'rgb(5,150,105)'}
+          label={`${p.name}${p.price > 0 ? ` · ${formatCurrency(p.price)}` : ''}`}
+          title={p.name}
+        />
+      ))}
+      {parts.filter((p) => !isPinBox(p.box)).map((p) => {
         const anchor = anchorFor(p)
         return (
           <span
@@ -99,6 +114,7 @@ export default function QuoteVehiclePhotos({
   if (rearUrl) photos.push({ label: 'Rear', view: 'rear', url: rearUrl })
 
   if (photos.length === 0) return null
+  const pinNos = pinNumbers(parts)
 
   const frame = theme === 'dark' ? 'border-white/10 bg-black/20' : 'border-zinc-200 bg-zinc-50'
   const caption = theme === 'dark' ? 'text-slate-400' : 'text-zinc-500'
@@ -110,7 +126,7 @@ export default function QuoteVehiclePhotos({
           <button key={label} type="button" onClick={() => setEnlarged({ url, label, view })} className="group text-left">
             <div className={`relative rounded-2xl overflow-hidden border select-none ${frame}`}>
               <img src={url} alt={label} className="w-full h-auto block transition-transform duration-300 group-hover:scale-[1.02]" />
-              <QuotePartOverlays parts={partsOnView(parts, view)} />
+              <QuotePartOverlays parts={partsOnView(parts, view)} pinNos={pinNos} />
             </div>
             <span className={`text-xs mt-1.5 inline-block ${caption}`}>{label} — tap to enlarge</span>
           </button>
@@ -131,7 +147,7 @@ export default function QuoteVehiclePhotos({
             </div>
             <div className="relative rounded-xl overflow-hidden select-none bg-black">
               <img src={enlarged.url} alt={enlarged.label} className="w-full h-auto block" />
-              <QuotePartOverlays parts={partsOnView(parts, enlarged.view)} />
+              <QuotePartOverlays parts={partsOnView(parts, enlarged.view)} pinNos={pinNos} />
             </div>
           </div>
         </div>

@@ -4,6 +4,8 @@ import { supabase, BuildSheet as BuildSheetRecord, PartEntry, formatCurrency, ge
 import { AlertCircle, Layers, Clock, Package, Palette, X } from 'lucide-react'
 import { classifyBuildLink } from '../lib/buildSheetShare'
 import { useCustomerPhotos } from '../lib/customerPhotos'
+import { isPinBox, pinNumbers } from '../lib/photoPins'
+import PhotoPin from '../components/PhotoPin'
 
 // What get_shared_build_sheet() returns: customer-facing fields only.
 type SharedBuildSheet = Omit<BuildSheetRecord, 'id' | 'lead_id' | 'shop_id' | 'customer_email' | 'updated_at'>
@@ -16,7 +18,7 @@ function anchorFor(p: PartEntry): { x: number; y: number } {
   return { x: 2, y: 6 }
 }
 
-function PhotoLabels({ boxes }: { boxes: PartEntry[] }) {
+function PhotoLabels({ boxes, pinNos }: { boxes: PartEntry[]; pinNos: Map<string, number> }) {
   return (
     <>
       <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -47,7 +49,7 @@ function PhotoLabels({ boxes }: { boxes: PartEntry[] }) {
           )
         })}
       </svg>
-      {boxes.filter((p) => p.box && !(p.box.points && p.box.points.length >= 3)).map((p) => {
+      {boxes.filter((p) => p.box && !isPinBox(p.box) && !(p.box.points && p.box.points.length >= 3)).map((p) => {
         const color = p.type === 'new' ? 'rgb(96,165,250)' : 'rgb(52,211,153)'
         return (
           <div
@@ -62,7 +64,18 @@ function PhotoLabels({ boxes }: { boxes: PartEntry[] }) {
           />
         )
       })}
-      {boxes.map((p) => {
+      {boxes.filter((p) => isPinBox(p.box)).map((p) => (
+        <PhotoPin
+          key={`pin-${p.id}`}
+          x={p.box!.x}
+          y={p.box!.y}
+          number={pinNos.get(p.id)}
+          color={p.type === 'new' ? 'rgb(37,99,235)' : 'rgb(5,150,105)'}
+          label={`${p.name}${p.price > 0 ? ` · ${formatCurrency(p.price)}` : ''}`}
+          title={p.name}
+        />
+      ))}
+      {boxes.filter((p) => !isPinBox(p.box)).map((p) => {
         const anchor = anchorFor(p)
         return (
           <span
@@ -127,6 +140,7 @@ export default function BuildSheet() {
   }
 
   const parts: PartEntry[] = Array.isArray(sheet.selected_parts) ? sheet.selected_parts : []
+  const pinNos = pinNumbers(parts)
   const vehicleLine = [sheet.vehicle_year, sheet.vehicle_make, sheet.vehicle_model, sheet.vehicle_trim]
     .filter(Boolean).join(' ') || sheet.vehicle_name
 
@@ -241,7 +255,7 @@ export default function BuildSheet() {
                 >
                   <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-black/20 select-none">
                     <img src={url as string} alt={label} className="w-full h-auto block transition-transform duration-300 group-hover:scale-[1.02]" />
-                    <PhotoLabels boxes={boxes} />
+                    <PhotoLabels boxes={boxes} pinNos={pinNos} />
                   </div>
                   <span className="text-xs text-slate-400 mt-1.5 inline-block">{label} — tap to enlarge</span>
                 </button>
@@ -322,7 +336,7 @@ export default function BuildSheet() {
             </div>
             <div className="relative rounded-xl overflow-hidden select-none bg-black">
               <img src={enlarged.url} alt={enlarged.label} className="w-full h-auto block" />
-              <PhotoLabels boxes={[...parts.filter((p) => p.box?.view === enlarged.view), ...shapedPartsOnView(parts.filter((p) => !p.box), enlarged.view)]} />
+              <PhotoLabels boxes={[...parts.filter((p) => p.box?.view === enlarged.view), ...shapedPartsOnView(parts.filter((p) => !p.box), enlarged.view)]} pinNos={pinNos} />
             </div>
           </div>
         </div>

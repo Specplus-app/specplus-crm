@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { supabase, Vehicle, VehiclePart, PartGroup, PartPaintStyle, PartOption, Shop, formatCurrency, getHighlightColor, ShipSize, shipSizeRank, estimateLeadTimeDays, DEFAULT_LEAD_TIME_MULTIPLIER, shapedPartsOnView } from '../lib/supabase'
 import { pickPartAtPoint } from '../lib/svgHit'
 import CustomBuildFlow from '../components/CustomBuildFlow'
-import { Shield, Car, ArrowLeft, ArrowRight, Check, Mail, Phone, User, MapPin, Send, CheckCircle2, AlertCircle, Layers, X, Palette, Plus, Clock, Calendar, Hash, Minus, Hand, RotateCcw } from 'lucide-react'
+import { Shield, Car, ArrowLeft, ArrowRight, Check, Mail, Phone, User, MapPin, Send, CheckCircle2, AlertCircle, Layers, X, Palette, Plus, Clock, Calendar, Hash, Minus, Hand, RotateCcw, Upload } from 'lucide-react'
 
 type SelectedPart = {
   id: string
@@ -520,23 +520,27 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
         {/* Vehicle selection */}
         {!selectedVehicle ? (
           <>
-            <button
-              onClick={() => setCustomMode(true)}
-              className={`w-full text-left rounded-2xl border transition-all flex items-center gap-4 p-4 mb-8 group ${
-                vehicles.length === 0
-                  ? 'bg-cobalt-600/10 border-cobalt-500/50 hover:border-cobalt-500'
-                  : 'bg-obsidian-900/60 backdrop-blur-xl border-white/10 hover:border-cobalt-500/50'
-              }`}
+            {/* Upload Your Vehicle Photos: first thing on the page, ahead of the gallery images on mobile. */}
+            <section
+              aria-labelledby="upload-photos-heading"
+              className="rounded-2xl border border-cobalt-500/50 bg-cobalt-600/15 backdrop-blur-xl shadow-glow-blue p-5 sm:p-6 mb-8 flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6"
             >
-              <CustomBuildIcon />
-              <div className="min-w-0 flex-1">
-                <h3 className="font-semibold text-slate-100">Start Your Custom Build</h3>
-                <p className="text-sm text-slate-400 mt-0.5">
-                  Upload photos of your vehicle, choose the parts you’d like customized, and request a quote.
-                </p>
+              <div className="flex items-start gap-4 min-w-0 flex-1">
+                <span className="hidden sm:block"><CustomBuildIcon /></span>
+                <div className="min-w-0">
+                  <h2 id="upload-photos-heading" className="text-lg sm:text-xl font-bold text-white">Upload Your Vehicle Photos</h2>
+                  <p className="text-sm text-slate-300 mt-1">Show us your vehicle and mark the parts you want customized.</p>
+                </div>
               </div>
-              <ArrowRight size={18} className="text-slate-500 group-hover:text-cobalt-400 transition-colors flex-shrink-0" />
-            </button>
+              <button
+                type="button"
+                onClick={() => setCustomMode(true)}
+                className="w-full sm:w-auto flex-shrink-0 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-white px-6 py-3 text-base font-bold text-obsidian-950 shadow-lg hover:bg-slate-100 active:scale-[0.99] focus:outline-none focus-visible:ring-4 focus-visible:ring-cobalt-400/60 transition-all"
+              >
+                <Upload size={18} strokeWidth={2.5} />
+                Upload Photos
+              </button>
+            </section>
 
             <h2 className="text-xl font-bold mb-1 text-white">Vehicle Gallery</h2>
             <p className="text-sm text-slate-400 mb-6">Browse our most popular vehicles and start customizing.</p>

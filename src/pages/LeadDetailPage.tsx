@@ -13,6 +13,8 @@ import PreconfiguredBuildEditor from '../components/PreconfiguredBuildEditor'
 import BuildSheetShareControl from '../components/BuildSheetShareControl'
 import LegacyPhotoSharing from '../components/LegacyPhotoSharing'
 import { STAFF_PHOTO_ACCESS, useCustomerPhotos } from '../lib/customerPhotos'
+import { isPinBox, pinNumbers } from '../lib/photoPins'
+import PhotoPin from '../components/PhotoPin'
 import { ArrowLeft, Mail, Phone, MapPin, Calendar, DollarSign, Package, Send, User, Clock, Layers, Palette, Image as ImageIcon, Pencil, PencilRuler, type LucideIcon } from 'lucide-react'
 
 const vehicleImageUrl = (path: string | null): string | null =>
@@ -20,7 +22,7 @@ const vehicleImageUrl = (path: string | null): string | null =>
 
 const DEFAULT_SHIP_RATES: Record<ShipSize, number> = { small: 0, medium: 0, large: 0, 'x-large': 0 }
 
-function PhotoOverlays({ boxes, onPick }: { boxes: PartEntry[]; onPick: (p: PartEntry) => void }) {
+function PhotoOverlays({ boxes, pinNos, onPick }: { boxes: PartEntry[]; pinNos: Map<string, number>; onPick: (p: PartEntry) => void }) {
   return (
     <>
       <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -43,7 +45,7 @@ function PhotoOverlays({ boxes, onPick }: { boxes: PartEntry[]; onPick: (p: Part
           )
         })}
       </svg>
-      {boxes.filter((p) => !(p.box!.points && p.box!.points!.length >= 3)).map((p) => {
+      {boxes.filter((p) => !isPinBox(p.box) && !(p.box!.points && p.box!.points!.length >= 3)).map((p) => {
         const priced = !!p.priced
         const color = p.type === 'new' ? 'rgb(59,130,246)' : 'rgb(16,185,129)'
         return (
@@ -61,7 +63,19 @@ function PhotoOverlays({ boxes, onPick }: { boxes: PartEntry[]; onPick: (p: Part
           />
         )
       })}
-      {boxes.map((p) => {
+      {boxes.filter((p) => isPinBox(p.box)).map((p) => (
+        <PhotoPin
+          key={`pin-${p.id}`}
+          x={p.box!.x}
+          y={p.box!.y}
+          number={pinNos.get(p.id)}
+          color={p.type === 'new' ? 'rgb(37,99,235)' : 'rgb(5,150,105)'}
+          label={`${p.name}${p.priced ? ` · ${formatCurrency(p.price)}` : ''}`}
+          title={`Pin ${pinNos.get(p.id) ?? ''}: ${p.name} — click to price`}
+          onClick={() => onPick(p)}
+        />
+      ))}
+      {boxes.filter((p) => !isPinBox(p.box)).map((p) => {
         const priced = !!p.priced
         return (
           <button
@@ -326,6 +340,9 @@ export default function LeadDetailPage() {
   const parts: PartEntry[] =
     Array.isArray(lead.selected_parts) ? lead.selected_parts : []
 
+  // Numbered customer pins ("Tap to Mark"), numbered as the customer saw them.
+  const pinNos = pinNumbers(parts)
+
   const enrichedParts: PartEntry[] = parts.map((p) => {
     if (p.box) return p
     const shape = partShapes.get(p.id)
@@ -409,7 +426,7 @@ export default function LeadDetailPage() {
                   <div key={label}>
                     <div className="relative rounded-lg overflow-hidden border border-zinc-200 select-none">
                       <img src={url} alt={label} className="w-full h-auto block" />
-                      <PhotoOverlays boxes={boxes} onPick={setPricingItem} />
+                      <PhotoOverlays boxes={boxes} pinNos={pinNos} onPick={setPricingItem} />
                     </div>
                     <div className="flex items-center justify-between mt-1">
                       <span className="text-xs text-zinc-500">{label}</span>
@@ -558,7 +575,17 @@ export default function LeadDetailPage() {
                 <div key={part.id} className="py-2 border-b border-zinc-100 last:border-0">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className={`w-2.5 h-2.5 rounded-full ${getHighlightColor(part.highlight_color ?? 'green').dot} flex-shrink-0`}></span>
+                      {pinNos.has(part.id) ? (
+                        <span
+                          className={`w-5 h-5 rounded-full text-[11px] font-bold text-white flex items-center justify-center flex-shrink-0 ${part.type === 'new' ? 'bg-blue-600' : 'bg-emerald-600'}`}
+                          title={`Pin ${pinNos.get(part.id)} on the customer's photo`}
+                          aria-label={`Pin ${pinNos.get(part.id)}`}
+                        >
+                          {pinNos.get(part.id)}
+                        </span>
+                      ) : (
+                        <span className={`w-2.5 h-2.5 rounded-full ${getHighlightColor(part.highlight_color ?? 'green').dot} flex-shrink-0`}></span>
+                      )}
                       <span className="text-sm text-zinc-700 truncate">{part.name}</span>
                     </div>
                     {lead.is_custom ? (
@@ -724,7 +751,7 @@ export default function LeadDetailPage() {
             </div>
             <div className="relative rounded-lg overflow-hidden select-none bg-black">
               <img src={enlarged.url} alt={enlarged.label} className="w-full h-auto block" />
-              <PhotoOverlays boxes={parts.filter((p) => p.box && p.box.view === enlarged.view)} onPick={setPricingItem} />
+              <PhotoOverlays boxes={parts.filter((p) => p.box && p.box.view === enlarged.view)} pinNos={pinNos} onPick={setPricingItem} />
               <TemplateOverlays parts={enrichedParts.filter((p) => p.svg_path && p.view === enlarged.view)} />
             </div>
           </div>
