@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-const { PIN_TAP_SLOP_PX, PIN_TAP_MAX_MS, isPinBox, isPinTap, pinBox, pinLabelTransform, pinNumbers, pinTransform } =
+const { PIN_PX, PIN_MIN_PX, PIN_TAP_SLOP_PX, PIN_TAP_MAX_MS, isPinBox, isPinTap, pinBox, pinLabelTransform, pinNumbers, pinTransform, pinVisiblePx } =
   await import('../src/lib/photoPins.ts')
 const { customBuildPartEntries } = await import('../src/lib/customBuildParts.ts')
 
@@ -45,6 +45,28 @@ test('pin marker keeps its tip on the spot and a fixed on-screen size at any zoo
   assert.equal(pinTransform(4), 'translate(-50%, -100%) scale(0.25)')
   assert.equal(pinTransform(0), 'translate(-50%, -100%) scale(1)')
   assert.match(pinLabelTransform(2), /^scale\(0\.5\) translate\(\d+px, -\d+px\)$/)
+})
+
+test('visible pin is small at fit-to-screen and grows modestly with zoom, capped at full size', () => {
+  assert.equal(PIN_MIN_PX, 20)
+  assert.equal(PIN_PX, 28)
+  assert.equal(pinVisiblePx(1), 20)
+  assert.equal(pinVisiblePx(1.5), 22)
+  assert.equal(pinVisiblePx(2), 24)
+  assert.equal(pinVisiblePx(3), 28)
+  assert.equal(pinVisiblePx(5), 28)
+  // Never below the fit-to-screen size, even for bad zoom values.
+  assert.equal(pinVisiblePx(0), 20)
+  assert.equal(pinVisiblePx(-2), 20)
+  // Never shrinks as the customer zooms in.
+  let prev = 0
+  for (let z = 1; z <= 5; z += 0.25) { assert.ok(pinVisiblePx(z) >= prev); prev = pinVisiblePx(z) }
+})
+
+test('label sits beside the visible pin at each zoom', () => {
+  // 20px pin at fit-to-screen: 13px right, 25px up. 28px pin from 3x on: 17px right, 35px up (then unscaled by 1/zoom).
+  assert.equal(pinLabelTransform(1), 'scale(1) translate(13px, -25px)')
+  assert.equal(pinLabelTransform(4), 'scale(0.25) translate(17px, -35px)')
 })
 
 test('a short, still, single-finger tap drops a pin', () => {

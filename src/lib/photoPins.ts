@@ -8,8 +8,22 @@
 // and outlines carry 3+ points, so a zero-size box is never anything but a pin.
 import type { CustomPartBox } from './supabase'
 
-/** Pin marker size in screen pixels, kept the same at every zoom level. */
+/**
+ * Pin marker width in screen pixels (height is 1.25x). The visible pin is
+ * PIN_MIN_PX at fit-to-screen zoom so it covers little of the photo, and grows
+ * modestly as the customer zooms in, up to PIN_PX at PIN_FULL_SIZE_ZOOM.
+ * PIN_PX is also the size of the tap target wherever a pin is clickable.
+ */
 export const PIN_PX = 28
+export const PIN_MIN_PX = 20
+export const PIN_FULL_SIZE_ZOOM = 3
+
+/** Visible pin width (screen px) at a zoom level. */
+export function pinVisiblePx(zoom: number): number {
+  const z = zoom > 1 ? zoom : 1
+  const t = Math.min(1, (z - 1) / (PIN_FULL_SIZE_ZOOM - 1))
+  return Math.round((PIN_MIN_PX + (PIN_PX - PIN_MIN_PX) * t) * 10) / 10
+}
 
 /**
  * How far a pointer may travel (screen px) between press and release and still
@@ -53,7 +67,7 @@ export function pinNumbers(parts: { id: string; box?: CustomPartBox | null }[]):
  * CSS transform for a pin marker placed at its point (left/top) inside a layer
  * scaled by `zoom`. Use with transform-origin "50% 100%": the marker's bottom
  * tip sits exactly on the point and the marker keeps the same on-screen size at
- * every zoom level.
+ * every zoom level. The visible pin inside it is sized with pinVisiblePx.
  */
 export function pinTransform(zoom: number): string {
   const z = zoom > 0 ? zoom : 1
@@ -67,7 +81,8 @@ export function pinTransform(zoom: number): string {
  */
 export function pinLabelTransform(zoom: number): string {
   const z = zoom > 0 ? zoom : 1
-  return `scale(${1 / z}) translate(${PIN_PX / 2 + 3}px, -${Math.round(PIN_PX * 1.25)}px)`
+  const px = pinVisiblePx(z)
+  return `scale(${1 / z}) translate(${Math.round(px / 2 + 3)}px, -${Math.round(px * 1.25)}px)`
 }
 
 /**
