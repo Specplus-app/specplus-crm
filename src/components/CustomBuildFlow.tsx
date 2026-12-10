@@ -65,6 +65,9 @@ export default function CustomBuildFlow({
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [activeView, setActiveView] = useState<'front' | 'rear'>('front')
   const [items, setItems] = useState<CustomItem[]>([])
+  // The marking example is for a first-time customer: once a part is saved it
+  // stays hidden, even if that part is later removed.
+  const [hasSavedPart, setHasSavedPart] = useState(false)
 
   const [draft, setDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const [pendingBox, setPendingBox] = useState<CustomPartBox | null>(null)
@@ -294,6 +297,7 @@ export default function CustomBuildFlow({
       setEditingItem(null)
     } else if (pendingBox) {
       setItems((prev) => [...prev, { id: crypto.randomUUID(), box: pendingBox, ...partial }])
+      setHasSavedPart(true)
     }
     setPendingBox(null)
   }
@@ -413,8 +417,11 @@ export default function CustomBuildFlow({
         </button>
 
         <h2 className="text-xl font-bold mb-1 text-white">Build from your own photos</h2>
-        <p className="text-sm text-slate-400 mb-6">
+        <p className="text-sm text-slate-400 mb-2">
           Upload a front 3/4 and a rear photo of your truck, then mark each part you want done.
+        </p>
+        <p data-guidance="upload" className="text-sm text-slate-300 mb-6">
+          Start with one clear photo that shows the parts you want customized. You can add more angles if needed.
         </p>
 
         {uploadError && (
@@ -523,6 +530,12 @@ export default function CustomBuildFlow({
                 </div>
               )}
             </div>
+
+            {activeUrl && isTracing && (
+              <p data-guidance="draw-modes" className="text-xs text-slate-400 mb-3">
+                A dot is enough for most parts. Use a box or outline when you need to show an exact area.
+              </p>
+            )}
 
             {activeUrl ? (
               <div ref={viewportRef} className="relative bg-obsidian-900/60 backdrop-blur-xl rounded-2xl border border-white/10 overflow-hidden mb-2 select-none" style={{ touchAction: 'none' }}>
@@ -693,6 +706,8 @@ export default function CustomBuildFlow({
                 </button>
               </div>
             )}
+
+            {activeUrl && !hasSavedPart && <MarkPartGuide />}
 
             {activeUrl && (
               <p className="text-xs text-slate-500 text-center mb-6">
@@ -1039,6 +1054,45 @@ function Field({ label, icon: Icon, children }: { label: string; icon: typeof Us
       <div className="relative">
         <Icon size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
         {children}
+      </div>
+    </div>
+  )
+}
+
+// First-part guidance under "Mark Your Parts": how to mark a part, with a small
+// drawn example (never a customer photo) of a numbered dot and the note that
+// goes with it. Kept compact and placed below the photo so the photo and the
+// marking controls stay in easy reach on a phone.
+function MarkPartGuide() {
+  return (
+    <div data-guidance="first-part" className="bg-obsidian-900/60 border border-white/10 rounded-xl p-3 mb-3">
+      <p className="text-sm text-slate-300 mb-2.5">
+        Tap <span className="font-semibold text-slate-100">+ Mark a Part</span>, then tap the part in your photo.
+        Give it a name and tell us what you&rsquo;d like done.
+      </p>
+      <div className="flex items-center gap-3">
+        <div className="relative w-24 h-16 flex-shrink-0 rounded-lg overflow-hidden" aria-hidden="true">
+          <svg className="absolute inset-0 w-full h-full" viewBox="0 0 96 64">
+            {/* Simple truck front: painted body, grille surround, black grille center, headlights. */}
+            <rect x="0" y="0" width="96" height="64" fill="#3f5f8a" />
+            <rect x="0" y="0" width="96" height="10" fill="#34507a" />
+            <rect x="3" y="17" width="15" height="9" rx="2" fill="#e2e8f0" />
+            <rect x="78" y="17" width="15" height="9" rx="2" fill="#e2e8f0" />
+            <rect x="21" y="13" width="54" height="37" rx="5" fill="#a8b3c2" />
+            <rect x="28" y="20" width="40" height="23" rx="2" fill="#0b0f19" />
+            {[25, 30, 35, 40].map((y) => (
+              <line key={y} x1="30" y1={y} x2="66" y2={y} stroke="#273244" strokeWidth="1.5" />
+            ))}
+            <rect x="0" y="54" width="96" height="10" fill="#1e293b" />
+          </svg>
+          <PhotoPin x={26} y={48} number={1} color="rgb(5,150,105)" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-0.5">Example</p>
+          <p className="text-sm text-slate-200">
+            <span className="font-semibold">Grille surround</span> &mdash; paint to match the truck. Leave the center black.
+          </p>
+        </div>
       </div>
     </div>
   )
