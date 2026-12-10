@@ -473,7 +473,13 @@ export default function CustomBuildFlow({
         {/* Draw area */}
         {(frontPath || rearPath) && (
           <>
-            <h2 className="text-lg font-bold mb-3 text-white">Mark Your Parts</h2>
+            <h2 className={`text-lg font-bold text-white ${hasSavedPart ? 'mb-3' : 'mb-1'}`}>Mark Your Parts</h2>
+            {!hasSavedPart && (
+              <p data-guidance="first-part" className="text-sm text-slate-300 mb-3">
+                Tap <span className="font-semibold text-slate-100">+ Mark a Part</span>, then tap the part in your photo.
+                Name it and tell us what you&rsquo;d like done.
+              </p>
+            )}
             <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
               <div className="flex items-center gap-2">
                 {(['front', 'rear'] as const).map((v) => {
@@ -707,7 +713,7 @@ export default function CustomBuildFlow({
               </div>
             )}
 
-            {activeUrl && !hasSavedPart && <MarkPartGuide />}
+            {activeUrl && !hasSavedPart && <MarkPartExample />}
 
             {activeUrl && (
               <p className="text-xs text-slate-500 text-center mb-6">
@@ -1059,17 +1065,12 @@ function Field({ label, icon: Icon, children }: { label: string; icon: typeof Us
   )
 }
 
-// First-part guidance under "Mark Your Parts": how to mark a part, with a small
-// drawn example (never a customer photo) of a numbered dot and the note that
-// goes with it. Kept compact and placed below the photo so the photo and the
-// marking controls stay in easy reach on a phone.
-function MarkPartGuide() {
+// First-part example below the photo: a small drawn example (never a customer
+// photo) of a numbered dot and the note that goes with it. The how-to line
+// itself sits under the "Mark Your Parts" heading, above the controls.
+function MarkPartExample() {
   return (
-    <div data-guidance="first-part" className="bg-obsidian-900/60 border border-white/10 rounded-xl p-3 mb-3">
-      <p className="text-sm text-slate-300 mb-2.5">
-        Tap <span className="font-semibold text-slate-100">+ Mark a Part</span>, then tap the part in your photo.
-        Give it a name and tell us what you&rsquo;d like done.
-      </p>
+    <div data-guidance="first-part-example" className="bg-obsidian-900/60 border border-white/10 rounded-xl p-3 mb-3">
       <div className="flex items-center gap-3">
         <div className="relative w-24 h-16 flex-shrink-0 rounded-lg overflow-hidden" aria-hidden="true">
           <svg className="absolute inset-0 w-full h-full" viewBox="0 0 96 64">
