@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './lib/auth'
 import LoginPage from './pages/LoginPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
+import AdminSecurityPage from './pages/AdminSecurityPage'
 import ShopDashboard from './pages/ShopDashboard'
 import LeadDetailPage from './pages/LeadDetailPage'
 import AdminDashboard from './pages/AdminDashboard'
@@ -48,6 +49,9 @@ function AppRoutes() {
       <Route path="/build/:id" element={<BuildSheet />} />
       <Route path="/q/:token" element={<CustomerQuotePage />} />
       <Route path="/:shopSlug" element={<PublicQuotePage />} />
+      {/* Outside the admin guard: a password-only admin session sets up or
+          verifies the authenticator here. */}
+      <Route path="/admin/security" element={<AdminSecurityPage />} />
       <Route
         path="/admin"
         element={

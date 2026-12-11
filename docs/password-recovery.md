@@ -58,6 +58,17 @@ Code: `src/lib/passwordRecovery.ts` (pure rules, tested in
 `src/pages/ResetPasswordPage.tsx`, routes in `src/App.tsx`, URL snapshot in
 `src/lib/supabase.ts`.
 
+## Accounts with an authenticator (admins)
+
+Admins sign in with an authenticator code as well as a password (see
+`docs/admin-mfa.md`). A reset link does not skip that: on `/reset-password` an
+account with an authenticator must also enter its current code before the new
+password is saved (Supabase Auth refuses the change from a password-only
+session otherwise), and signing in afterwards still asks for the code. The code
+is verified on the same recovery session, so the session binding above is
+unchanged. Shop staff without an authenticator see no difference. An admin who
+lost their authenticator follows the recovery steps in `docs/admin-mfa.md`.
+
 ## Recovery callback URLs to allow-list (manual, not done by this change)
 
 `redirectTo` is built from the origin the user is on, so every origin where

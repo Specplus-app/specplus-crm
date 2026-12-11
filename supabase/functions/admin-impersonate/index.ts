@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4'
+import { ADMIN_MFA_REQUIRED, adminSessionVerified } from '../_shared/adminMfa.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -46,6 +47,14 @@ Deno.serve(async (req: Request) => {
 
     if (profileError || !adminProfile || adminProfile.role !== 'admin') {
       return new Response(JSON.stringify({ error: 'Only admins can impersonate' }), {
+        status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
+    // A password alone is not enough: the admin's session must have passed
+    // the authenticator (TOTP) second factor.
+    if (!adminSessionVerified(token, user.id)) {
+      return new Response(JSON.stringify(ADMIN_MFA_REQUIRED), {
         status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
     }

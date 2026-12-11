@@ -20,7 +20,9 @@ let db: any
 const ids: Record<string, string> = {}
 const anon = { role: 'anon' }
 const service = { role: 'service_role' }
-const user = (key: string) => ({ role: 'authenticated', id: ids[key] })
+// Admins here use an MFA-verified (aal2) session, as the app requires; the
+// password-only admin case is covered in adminMfa.db.test.ts.
+const user = (key: string) => ({ role: 'authenticated', id: ids[key], aal: key === 'admin' ? 'aal2' : 'aal1' })
 const rand = () => Math.random().toString(36).slice(2, 10)
 const uuid = () => crypto.randomUUID()
 
@@ -492,7 +494,7 @@ test('a legacy photo with only an inferred match stays staff-only', async () => 
   // Staff of the shop still see the photos; staff of another shop do not.
   const seen = (who: any) => as(f.pre, who, (tx: any) => tx.query(`SELECT name FROM storage.objects WHERE name = ANY($1)`, [[front, ref]]))
   assert.equal((await seen(f.staffA)).rows.length, 2)
-  assert.equal((await seen({ role: 'authenticated', id: f.store.admin })).rows.length, 2)
+  assert.equal((await seen({ role: 'authenticated', id: f.store.admin, aal: 'aal2' })).rows.length, 2)
   assert.equal((await seen({ role: 'authenticated', id: f.store.b1 })).rows.length, 0)
 
   // The lead page lists them as staff-only.
@@ -558,7 +560,7 @@ test('only the request\'s own shop staff can share, and only legacy photos on th
       [leadId, photo, f.store.a1])),
     /permission denied/i,
   )
-  await share({ role: 'authenticated', id: f.store.admin }, photo)
+  await share({ role: 'authenticated', id: f.store.admin, aal: 'aal2' }, photo)
   // Shop B staff cannot see shop A's share records.
   const seenByB = await as(f.pre, { role: 'authenticated', id: f.store.b1 }, (tx: any) => tx.query(`SELECT * FROM legacy_customer_photo_shares`))
   assert.equal(seenByB.rows.length, 0)

@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4'
+import { ADMIN_MFA_REQUIRED, adminSessionVerified } from '../_shared/adminMfa.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -117,6 +118,11 @@ Deno.serve(async (req: Request) => {
       .maybeSingle()
     if (!profile || (profile.role !== 'admin' && profile.role !== 'shop_user')) {
       return json(403, { error: 'Not allowed to send quotes' })
+    }
+    // Admins act across every shop, so their session must have passed the
+    // authenticator (TOTP) second factor. Shop staff are unaffected.
+    if (profile.role === 'admin' && !adminSessionVerified(token, user.id)) {
+      return json(403, { ...ADMIN_MFA_REQUIRED })
     }
 
     const { data: quote, error: quoteError } = await userClient
