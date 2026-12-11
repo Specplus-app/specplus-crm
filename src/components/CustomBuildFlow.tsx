@@ -317,6 +317,8 @@ export default function CustomBuildFlow({
     setPendingBox(null)
   }
 
+  const compactUploads = !!(frontPath || rearPath)
+
   const startMarking = () => { setIsTracing(true); setDraft(null); setOutlinePoints([]) }
 
   // Next-step area after a successful save; while marking, the tool's instruction shows instead.
@@ -451,17 +453,18 @@ export default function CustomBuildFlow({
           </div>
         )}
 
-        {/* Upload cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+        {/* Upload cards: full size until the first photo is in, then compact and
+            side by side so the next step above the marking photo fits on a phone. */}
+        <div data-upload-cards={compactUploads ? 'compact' : 'full'} className={compactUploads ? 'grid grid-cols-2 gap-3 mb-4' : 'grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6'}>
           {(['front', 'rear'] as const).map((view) => {
             const path = view === 'front' ? frontPath : rearPath
             const url = previewUrl(path)
             return (
               <div key={view} className="bg-obsidian-900/60 backdrop-blur-xl border border-white/10 border-t-white/20 shadow-glass-card rounded-2xl overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between">
-                  <span className="text-sm font-semibold capitalize text-slate-100">{view === 'front' ? 'Front 3/4' : 'Rear'} photo</span>
+                <div className={`border-b border-white/10 flex items-center justify-between gap-2 ${compactUploads ? 'px-3 py-2' : 'px-4 py-2.5'}`}>
+                  <span className={`font-semibold capitalize text-slate-100 truncate ${compactUploads ? 'text-xs' : 'text-sm'}`}>{view === 'front' ? 'Front 3/4' : 'Rear'}{compactUploads ? '' : ' photo'}</span>
                   {url && (
-                    <label className="text-xs text-cobalt-400 hover:text-cobalt-300 cursor-pointer">
+                    <label className="flex-shrink-0 text-xs text-cobalt-400 hover:text-cobalt-300 cursor-pointer">
                       Replace
                       <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" className="hidden"
                         onChange={(e) => handleUpload(view, e.target.files?.[0])} />
@@ -469,14 +472,14 @@ export default function CustomBuildFlow({
                   )}
                 </div>
                 {url ? (
-                  <img src={url} alt={`${view} view`} className="w-full h-40 object-cover" />
+                  <img src={url} alt={`${view} view`} className={`w-full object-cover ${compactUploads ? 'h-24' : 'h-40'}`} />
                 ) : (
-                  <label className="flex flex-col items-center justify-center h-40 cursor-pointer hover:bg-white/5 transition-colors">
+                  <label className={`flex flex-col items-center justify-center cursor-pointer hover:bg-white/5 transition-colors ${compactUploads ? 'h-24' : 'h-40'}`}>
                     {uploadingView === view ? (
                       <div className="w-6 h-6 border-2 border-white/15 border-t-cobalt-400 rounded-full animate-spin" />
                     ) : (
                       <>
-                        <Upload size={22} className="text-slate-600 mb-2" />
+                        <Upload size={compactUploads ? 18 : 22} className={`text-slate-600 ${compactUploads ? 'mb-1' : 'mb-2'}`} />
                         <span className="text-sm text-slate-400">Tap to upload</span>
                         <span className="text-xs text-slate-600 mt-0.5">{view === 'front' ? 'Required' : 'Optional'}</span>
                       </>
