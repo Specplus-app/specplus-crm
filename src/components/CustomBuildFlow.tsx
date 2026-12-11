@@ -7,7 +7,7 @@ import PhotoPin from './PhotoPin'
 import { type CustomBuildItem, customBuildPartEntries } from '../lib/customBuildParts'
 import {
   Shield, ArrowLeft, ArrowRight, Upload, X, Plus, Send, User, Mail, Phone, MapPin, Calendar,
-  Palette, Image as ImageIcon, AlertCircle, CheckCircle2, Trash2, Pencil, Car, Hash, Minus, RotateCcw,
+  Palette, Image as ImageIcon, AlertCircle, CheckCircle2, Trash2, Pencil, Car, Hash, Minus, RotateCcw, Check,
 } from 'lucide-react'
 
 const US_STATES = ['AL','AK','AZ','AR','CA','CO','CT','DE','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY']
@@ -20,6 +20,21 @@ const DRAW_MODES: { mode: DrawMode; label: string }[] = [
   { mode: 'box', label: 'Draw a Box' },
   { mode: 'outline', label: 'Trace an Outline' },
 ]
+
+// Short instruction for the selected tool, shown directly above the photo.
+const MARKING_INSTRUCTIONS: Record<DrawMode, string> = {
+  pin: 'Tap the part you want customized',
+  box: 'Drag a box over the part',
+  outline: 'Tap around the part, then tap the first point',
+}
+
+// Optional "See an example" photo for the first-step instruction. It must be a
+// shop-owned or approved demo truck photo served from /public, never a
+// customer upload or a sourced stock image. pinX/pinY place the tool's numbered
+// dot (as % of the cropped image) on the headlight housing. While null, the
+// disclosure is not shown.
+type MarkPartExampleConfig = { src: string; alt: string; pinX: number; pinY: number }
+const MARK_PART_EXAMPLE: MarkPartExampleConfig | null = null
 
 type CustomItem = CustomBuildItem
 
@@ -65,8 +80,8 @@ export default function CustomBuildFlow({
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [activeView, setActiveView] = useState<'front' | 'rear'>('front')
   const [items, setItems] = useState<CustomItem[]>([])
-  // The marking example is for a first-time customer: once a part is saved it
-  // stays hidden, even if that part is later removed.
+  // First-time guidance ("Mark your first part" and its example): once a part
+  // is saved it stays hidden, even if that part is later removed.
   const [hasSavedPart, setHasSavedPart] = useState(false)
 
   const [draft, setDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
@@ -302,6 +317,13 @@ export default function CustomBuildFlow({
     setPendingBox(null)
   }
 
+  const compactUploads = !!(frontPath || rearPath)
+
+  const startMarking = () => { setIsTracing(true); setDraft(null); setOutlinePoints([]) }
+
+  // Next-step area after a successful save; while marking, the tool's instruction shows instead.
+  const showPartAdded = hasSavedPart && items.length > 0 && !isTracing
+
   const removeItem = (id: string) => setItems((prev) => prev.filter((it) => it.id !== id))
 
   const handleSubmit = async () => {
@@ -431,17 +453,18 @@ export default function CustomBuildFlow({
           </div>
         )}
 
-        {/* Upload cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+        {/* Upload cards: full size until the first photo is in, then compact and
+            side by side so the next step above the marking photo fits on a phone. */}
+        <div data-upload-cards={compactUploads ? 'compact' : 'full'} className={compactUploads ? 'grid grid-cols-2 gap-3 mb-4' : 'grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6'}>
           {(['front', 'rear'] as const).map((view) => {
             const path = view === 'front' ? frontPath : rearPath
             const url = previewUrl(path)
             return (
               <div key={view} className="bg-obsidian-900/60 backdrop-blur-xl border border-white/10 border-t-white/20 shadow-glass-card rounded-2xl overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between">
-                  <span className="text-sm font-semibold capitalize text-slate-100">{view === 'front' ? 'Front 3/4' : 'Rear'} photo</span>
+                <div className={`border-b border-white/10 flex items-center justify-between gap-2 ${compactUploads ? 'px-3 py-2' : 'px-4 py-2.5'}`}>
+                  <span className={`font-semibold capitalize text-slate-100 truncate ${compactUploads ? 'text-xs' : 'text-sm'}`}>{view === 'front' ? 'Front 3/4' : 'Rear'}{compactUploads ? '' : ' photo'}</span>
                   {url && (
-                    <label className="text-xs text-cobalt-400 hover:text-cobalt-300 cursor-pointer">
+                    <label className="flex-shrink-0 text-xs text-cobalt-400 hover:text-cobalt-300 cursor-pointer">
                       Replace
                       <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" className="hidden"
                         onChange={(e) => handleUpload(view, e.target.files?.[0])} />
@@ -449,14 +472,14 @@ export default function CustomBuildFlow({
                   )}
                 </div>
                 {url ? (
-                  <img src={url} alt={`${view} view`} className="w-full h-40 object-cover" />
+                  <img src={url} alt={`${view} view`} className={`w-full object-cover ${compactUploads ? 'h-24' : 'h-40'}`} />
                 ) : (
-                  <label className="flex flex-col items-center justify-center h-40 cursor-pointer hover:bg-white/5 transition-colors">
+                  <label className={`flex flex-col items-center justify-center cursor-pointer hover:bg-white/5 transition-colors ${compactUploads ? 'h-24' : 'h-40'}`}>
                     {uploadingView === view ? (
                       <div className="w-6 h-6 border-2 border-white/15 border-t-cobalt-400 rounded-full animate-spin" />
                     ) : (
                       <>
-                        <Upload size={22} className="text-slate-600 mb-2" />
+                        <Upload size={compactUploads ? 18 : 22} className={`text-slate-600 ${compactUploads ? 'mb-1' : 'mb-2'}`} />
                         <span className="text-sm text-slate-400">Tap to upload</span>
                         <span className="text-xs text-slate-600 mt-0.5">{view === 'front' ? 'Required' : 'Optional'}</span>
                       </>
@@ -473,13 +496,7 @@ export default function CustomBuildFlow({
         {/* Draw area */}
         {(frontPath || rearPath) && (
           <>
-            <h2 className={`text-lg font-bold text-white ${hasSavedPart ? 'mb-3' : 'mb-1'}`}>Mark Your Parts</h2>
-            {!hasSavedPart && (
-              <p data-guidance="first-part" className="text-sm text-slate-300 mb-3">
-                Tap <span className="font-semibold text-slate-100">+ Mark a Part</span>, then tap the part in your photo.
-                Name it and tell us what you&rsquo;d like done.
-              </p>
-            )}
+            <h2 className="text-lg font-bold text-white mb-3">Mark Your Parts</h2>
             <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
               <div className="flex items-center gap-2">
                 {(['front', 'rear'] as const).map((v) => {
@@ -524,15 +541,7 @@ export default function CustomBuildFlow({
                         Cancel
                       </button>
                     </>
-                  ) : (
-                    <button
-                      onClick={() => { setIsTracing(true); setDraft(null); setOutlinePoints([]) }}
-                      className="flex items-center gap-1.5 bg-metallic-gradient text-white text-sm font-semibold rounded-xl px-4 py-2 shadow-glow-blue hover:brightness-110 transition-all"
-                    >
-                      <Plus size={16} />
-                      Mark a Part
-                    </button>
-                  )}
+                  ) : null}
                 </div>
               )}
             </div>
@@ -541,6 +550,61 @@ export default function CustomBuildFlow({
               <p data-guidance="draw-modes" className="text-xs text-slate-400 mb-3">
                 A dot is enough for most parts. Use a box or outline when you need to show an exact area.
               </p>
+            )}
+
+            {/* Next step: always directly above the photo, so the customer never
+                has to scroll past it or open the example to know what to do. */}
+            {activeUrl && (
+              <div
+                data-guidance="next-step"
+                data-step={isTracing ? `marking-${drawMode}` : showPartAdded ? 'part-added' : 'mark-first'}
+                className="rounded-2xl border border-cobalt-400/40 bg-cobalt-500/10 p-3 mb-2"
+              >
+                {isTracing ? (
+                  <p className="text-base font-semibold text-white">{MARKING_INSTRUCTIONS[drawMode]}</p>
+                ) : showPartAdded ? (
+                  <div>
+                    <p role="status" className="flex items-center gap-1.5 text-base font-semibold text-emerald-300 mb-2.5">
+                      <Check size={18} /> Part added
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={startMarking}
+                        className="flex items-center justify-center gap-1 whitespace-nowrap bg-white text-obsidian-950 text-sm font-bold rounded-xl px-2 py-2.5 hover:bg-slate-100 transition-colors"
+                      >
+                        <Plus size={15} className="flex-shrink-0" />
+                        Mark Another Part
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowCheckout(true)}
+                        className="flex items-center justify-center gap-1.5 bg-obsidian-900/80 border border-white/25 text-white text-sm font-semibold rounded-xl px-3 py-2.5 hover:bg-white/10 transition-colors"
+                      >
+                        Continue
+                        <ArrowRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3">
+                      <p className="sm:flex-1 text-base font-semibold text-white">
+                        {hasSavedPart ? 'Mark a part' : 'Mark your first part'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={startMarking}
+                        className="w-full sm:w-auto flex items-center justify-center gap-1.5 bg-white text-obsidian-950 text-sm font-bold rounded-xl px-4 py-2.5 hover:bg-slate-100 transition-colors"
+                      >
+                        <Plus size={16} />
+                        Mark a Part
+                      </button>
+                    </div>
+                    {!hasSavedPart && MARK_PART_EXAMPLE && <MarkPartExample example={MARK_PART_EXAMPLE} />}
+                  </>
+                )}
+              </div>
             )}
 
             {activeUrl ? (
@@ -712,8 +776,6 @@ export default function CustomBuildFlow({
                 </button>
               </div>
             )}
-
-            {activeUrl && !hasSavedPart && <MarkPartExample />}
 
             {activeUrl && (
               <p className="text-xs text-slate-500 text-center mb-6">
@@ -1065,36 +1127,25 @@ function Field({ label, icon: Icon, children }: { label: string; icon: typeof Us
   )
 }
 
-// First-part example below the photo: a small drawn example (never a customer
-// photo) of a numbered dot and the note that goes with it. The how-to line
-// itself sits under the "Mark Your Parts" heading, above the controls.
-function MarkPartExample() {
+// Optional first-step example: an approved demo truck photo cropped around a
+// headlight, with the same numbered dot the tool drops and a sample note.
+// Collapsed by default; the next step never depends on opening it.
+function MarkPartExample({ example }: { example: MarkPartExampleConfig }) {
   return (
-    <div data-guidance="first-part-example" className="bg-obsidian-900/60 border border-white/10 rounded-xl p-3 mb-3">
-      <div className="flex items-center gap-3">
-        <div className="relative w-24 h-16 flex-shrink-0 rounded-lg overflow-hidden" aria-hidden="true">
-          <svg className="absolute inset-0 w-full h-full" viewBox="0 0 96 64">
-            {/* Simple truck front: painted body, grille surround, black grille center, headlights. */}
-            <rect x="0" y="0" width="96" height="64" fill="#3f5f8a" />
-            <rect x="0" y="0" width="96" height="10" fill="#34507a" />
-            <rect x="3" y="17" width="15" height="9" rx="2" fill="#e2e8f0" />
-            <rect x="78" y="17" width="15" height="9" rx="2" fill="#e2e8f0" />
-            <rect x="21" y="13" width="54" height="37" rx="5" fill="#a8b3c2" />
-            <rect x="28" y="20" width="40" height="23" rx="2" fill="#0b0f19" />
-            {[25, 30, 35, 40].map((y) => (
-              <line key={y} x1="30" y1={y} x2="66" y2={y} stroke="#273244" strokeWidth="1.5" />
-            ))}
-            <rect x="0" y="54" width="96" height="10" fill="#1e293b" />
-          </svg>
-          <PhotoPin x={26} y={48} number={1} color="rgb(5,150,105)" />
+    <details data-guidance="first-part-example" className="mt-2 group">
+      <summary className="inline-flex items-center gap-1 text-sm font-medium text-cobalt-300 hover:text-cobalt-200 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+        See an example
+        <ArrowRight size={14} className="transition-transform group-open:rotate-90" />
+      </summary>
+      <div className="mt-2 flex items-center gap-3 bg-obsidian-900/70 border border-white/10 rounded-xl p-2.5">
+        <div className="relative w-28 h-20 flex-shrink-0 rounded-lg overflow-hidden">
+          <img src={example.src} alt={example.alt} className="absolute inset-0 w-full h-full object-cover" draggable={false} />
+          <PhotoPin x={example.pinX} y={example.pinY} number={1} color="rgb(5,150,105)" />
         </div>
-        <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-0.5">Example</p>
-          <p className="text-sm text-slate-200">
-            <span className="font-semibold">Grille surround</span> &mdash; paint to match the truck. Leave the center black.
-          </p>
-        </div>
+        <p className="min-w-0 text-sm text-slate-200">
+          <span className="font-semibold">Headlight housing</span> &mdash; paint to match the truck. Leave the lens clear.
+        </p>
       </div>
-    </div>
+    </details>
   )
 }
