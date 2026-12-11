@@ -177,3 +177,17 @@ body {
 .animate-check-pop {
   animation: check-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
+
+/* One soft pulse on the public quote flow's "+ Mark a Part" button after the
+   first photo uploads. Motion-only: skipped entirely under reduced motion. */
+@keyframes mark-part-cue {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.55); }
+  45% { transform: scale(1.06); box-shadow: 0 0 0 10px rgba(59, 130, 246, 0); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-mark-part-cue {
+    animation: mark-part-cue 1.2s ease-out 0.3s 1;
+  }
+}

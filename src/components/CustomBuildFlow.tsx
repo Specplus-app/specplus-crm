@@ -68,6 +68,10 @@ export default function CustomBuildFlow({
   // The marking example is for a first-time customer: once a part is saved it
   // stays hidden, even if that part is later removed.
   const [hasSavedPart, setHasSavedPart] = useState(false)
+  // "+ Mark a Part" pulses once after the first successful photo upload. The
+  // ref keeps it from replaying for later photos, angle switches or replacements.
+  const [markCue, setMarkCue] = useState(false)
+  const markCueUsed = useRef(false)
 
   const [draft, setDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const [pendingBox, setPendingBox] = useState<CustomPartBox | null>(null)
@@ -168,6 +172,7 @@ export default function CustomBuildFlow({
     const path = await uploadImage(shopId, uploadSession, file)
     setUploadingView(null)
     if (!path) { setUploadError('Upload failed. Please try again.'); return }
+    if (!markCueUsed.current) { markCueUsed.current = true; setMarkCue(true) }
     if (view === 'front') { setFrontPath(path); setActiveView('front') }
     else { setRearPath(path) }
     resetView()
@@ -301,6 +306,9 @@ export default function CustomBuildFlow({
     }
     setPendingBox(null)
   }
+
+  // Confirms a successful save; hidden while marking, when the tap hint takes over.
+  const showPartAdded = hasSavedPart && items.length > 0 && !isTracing
 
   const removeItem = (id: string) => setItems((prev) => prev.filter((it) => it.id !== id))
 
@@ -473,11 +481,16 @@ export default function CustomBuildFlow({
         {/* Draw area */}
         {(frontPath || rearPath) && (
           <>
-            <h2 className={`text-lg font-bold text-white ${hasSavedPart ? 'mb-3' : 'mb-1'}`}>Mark Your Parts</h2>
+            <h2 className={`text-lg font-bold text-white ${!hasSavedPart || showPartAdded ? 'mb-1' : 'mb-3'}`}>Mark Your Parts</h2>
             {!hasSavedPart && (
               <p data-guidance="first-part" className="text-sm text-slate-300 mb-3">
                 Tap <span className="font-semibold text-slate-100">+ Mark a Part</span>, then tap the part in your photo.
                 Name it and tell us what you&rsquo;d like done.
+              </p>
+            )}
+            {showPartAdded && (
+              <p data-guidance="part-added" role="status" className="text-sm text-emerald-300 mb-3">
+                Part added. Mark another part or continue.
               </p>
             )}
             <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
@@ -526,8 +539,10 @@ export default function CustomBuildFlow({
                     </>
                   ) : (
                     <button
-                      onClick={() => { setIsTracing(true); setDraft(null); setOutlinePoints([]) }}
-                      className="flex items-center gap-1.5 bg-metallic-gradient text-white text-sm font-semibold rounded-xl px-4 py-2 shadow-glow-blue hover:brightness-110 transition-all"
+                      onClick={() => { setMarkCue(false); setIsTracing(true); setDraft(null); setOutlinePoints([]) }}
+                      onAnimationEnd={() => setMarkCue(false)}
+                      data-cue={markCue ? 'pulse' : undefined}
+                      className={`flex items-center gap-1.5 bg-metallic-gradient text-white text-sm font-semibold rounded-xl px-4 py-2 shadow-glow-blue hover:brightness-110 transition-all ${markCue ? 'animate-mark-part-cue' : ''}`}
                     >
                       <Plus size={16} />
                       Mark a Part
@@ -540,6 +555,12 @@ export default function CustomBuildFlow({
             {activeUrl && isTracing && (
               <p data-guidance="draw-modes" className="text-xs text-slate-400 mb-3">
                 A dot is enough for most parts. Use a box or outline when you need to show an exact area.
+              </p>
+            )}
+
+            {activeUrl && isTracing && drawMode === 'pin' && (
+              <p data-guidance="tap-part" className="text-sm font-semibold text-slate-100 mb-2">
+                Tap the part you want customized
               </p>
             )}
 
