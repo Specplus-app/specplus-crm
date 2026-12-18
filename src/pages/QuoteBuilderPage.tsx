@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { supabase, Lead, PartEntry, Quote, QuoteLineItem, formatCurrency, formatDateTime } from '../lib/supabase'
 import { useShopBilling } from '../lib/billing'
+import { useAuth } from '../lib/auth'
+import {
+  assessQuoteDraft, browserDraftStorage, clearQuoteDraft, readQuoteDraft, writeQuoteDraft,
+  type PartEditorDraft, type QuoteDraftRecord,
+} from '../lib/quoteDraftRecovery'
 import {
   QUOTE_STATUS_META, calculateQuoteTotals, formatQuoteDate, initialQuoteValues, isQuoteExpired,
   leadBuildDiffersFromQuote, leadVisualSnapshot, lineItemTotal, newLineItem, normalizeQuote, openDraftQuote,
@@ -50,12 +55,38 @@ function formFromQuote(q: Quote): DraftForm {
   }
 }
 
+// A recovery draft's form, laid over the quote it belongs to so a draft from an
+// older shape of this form still yields every field.
+function formFromRecovery(q: Quote, saved: Partial<DraftForm>): DraftForm {
+  const base = formFromQuote(q)
+  return {
+    ...base,
+    ...saved,
+    selected_parts: Array.isArray(saved.selected_parts) ? saved.selected_parts : base.selected_parts,
+    custom_line_items: Array.isArray(saved.custom_line_items) ? saved.custom_line_items : base.custom_line_items,
+    deposit: { ...base.deposit, ...(saved.deposit ?? {}) },
+  }
+}
+
+function partEditorHasContent(d: PartEditorDraft | null): boolean {
+  return !!d && !!(d.name.trim() || d.priceText.trim() || d.notes.trim() || d.area || d.outline.length > 0)
+}
+
 type Message = { type: 'success' | 'error'; text: string } | null
+
+// A recovery draft found for the open quote: either applied ('restored'), or
+// waiting for the shop to choose because the saved quote changed since.
+type Recovery =
+  | { kind: 'restored'; savedAt: string }
+  | { kind: 'conflict'; record: QuoteDraftRecord<Partial<DraftForm>> }
+  | null
 
 export default function QuoteBuilderPage() {
   const { leadId } = useParams<{ leadId: string }>()
   const navigate = useNavigate()
   const { readOnly } = useShopBilling()
+  const { user, profile } = useAuth()
+  const userId = user?.id ?? null
   const [lead, setLead] = useState<Lead | null>(null)
   const [quotes, setQuotes] = useState<Quote[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -72,6 +103,13 @@ export default function QuoteBuilderPage() {
   // depends on it (quoteDepositEffect): a deposit tied to a booking or
   // received is kept; an older, unbooked lead setting is replaced.
   const [leadDeposit, setLeadDeposit] = useState<LeadDeposit | null>(null)
+  // The open draft's updated_at when the current edits started; recovery drafts
+  // record it so they're never applied silently over a newer saved version.
+  const [baseUpdatedAt, setBaseUpdatedAt] = useState<string | null>(null)
+  // What the open "Add Build Item" editor holds, and what it reopens with.
+  const [partEditorDraft, setPartEditorDraft] = useState<PartEditorDraft | null>(null)
+  const [partEditorInitial, setPartEditorInitial] = useState<PartEditorDraft | null>(null)
+  const [recovery, setRecovery] = useState<Recovery>(null)
 
   const loadAll = useCallback(async (selectId?: string) => {
     if (!leadId) return
@@ -91,6 +129,7 @@ export default function QuoteBuilderPage() {
     const next = rows.find((q) => q.id === selectId) ?? rows[0] ?? null
     setSelectedId(next?.id ?? null)
     setForm(next && next.status === 'draft' ? formFromQuote(next) : null)
+    setBaseUpdatedAt(next?.updated_at ?? null)
     setDirty(false)
     setDepositTouched(false)
     setLoading(false)
@@ -102,13 +141,113 @@ export default function QuoteBuilderPage() {
 
   const selected = quotes.find((q) => q.id === selectedId) ?? null
   const latest = quotes[0] ?? null
+  const shopId = profile?.shop_id ?? null
+
+  // Look for a recovery draft once per user and quote opened. The quote row was
+  // just fetched under RLS, which confirms this user can still access it; the
+  // draft must also match this user, shop, lead and quote.
+  const recoveryCheckedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!userId || !profile || !selected || !leadId) return
+    const checkKey = `${userId}:${selected.id}`
+    if (recoveryCheckedFor.current === checkKey) return
+    recoveryCheckedFor.current = checkKey
+    const rec = readQuoteDraft<Partial<DraftForm>>(browserDraftStorage(), userId, selected.id)
+    if (!rec) return
+    const verdict = assessQuoteDraft(rec, selected, { userId, role: profile.role, shopId: profile.shop_id, leadId })
+    if (verdict === 'ignore') return
+    if (verdict === 'conflict') {
+      setRecovery({ kind: 'conflict', record: rec })
+      return
+    }
+    setForm(formFromRecovery(selected, rec.form))
+    setBaseUpdatedAt(rec.baseUpdatedAt)
+    setDirty(true)
+    if (partEditorHasContent(rec.partEditor)) {
+      setPartEditorInitial(rec.partEditor)
+      setPartEditorDraft(rec.partEditor)
+      setAddingItem(true)
+    }
+    setRecovery({ kind: 'restored', savedAt: rec.savedAt })
+  }, [userId, profile, selected, leadId])
+
+  // Keep the recovery draft current as edits happen (not only on a background
+  // or unload event, which phones don't reliably deliver).
+  const editorHasContent = addingItem && partEditorHasContent(partEditorDraft)
+  const persistDraft = useCallback(() => {
+    if (!userId || !shopId || !leadId || !selected || selected.status !== 'draft' || !form || !baseUpdatedAt) return
+    // While the shop is choosing between a conflicting draft and the saved
+    // version, leave the stored draft untouched.
+    if (recovery?.kind === 'conflict') return
+    if (!dirty && !editorHasContent) return
+    writeQuoteDraft(browserDraftStorage(), {
+      userId, shopId, leadId, quoteId: selected.id, baseUpdatedAt, form,
+      partEditor: editorHasContent ? partEditorDraft : null,
+    })
+  }, [userId, shopId, leadId, selected, form, baseUpdatedAt, recovery, dirty, editorHasContent, partEditorDraft])
+
+  useEffect(() => {
+    persistDraft()
+  }, [persistDraft])
+
+  // Extra flush when the page is hidden or unloaded, in case an edit landed in
+  // the same moment.
+  const persistRef = useRef(persistDraft)
+  persistRef.current = persistDraft
+  useEffect(() => {
+    const flush = () => persistRef.current()
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush() }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', flush)
+    }
+  }, [])
+
+  const forgetDraft = (quoteId: string | undefined) => {
+    if (userId && quoteId) clearQuoteDraft(browserDraftStorage(), userId, quoteId)
+  }
+
+  // Explicitly throw away the recovery draft (and, if it was applied, its edits).
+  const discardRecovery = () => {
+    if (!selected) return
+    if (recovery?.kind === 'restored' && !window.confirm('Discard the recovered unsaved changes and go back to the last saved draft?')) return
+    forgetDraft(selected.id)
+    if (recovery?.kind === 'restored') {
+      setForm(selected.status === 'draft' ? formFromQuote(selected) : null)
+      setBaseUpdatedAt(selected.updated_at)
+      setDirty(false)
+      setDepositTouched(false)
+      setAddingItem(false)
+      setPartEditorDraft(null)
+      setPartEditorInitial(null)
+    }
+    setRecovery(null)
+  }
+
+  // The saved draft changed after these edits started; the shop chose to put
+  // their unsaved edits back anyway. Saving then replaces the newer version.
+  const applyConflictingDraft = () => {
+    if (!selected || selected.status !== 'draft' || recovery?.kind !== 'conflict') return
+    const rec = recovery.record
+    setForm(formFromRecovery(selected, rec.form))
+    setBaseUpdatedAt(selected.updated_at)
+    setDirty(true)
+    if (partEditorHasContent(rec.partEditor)) {
+      setPartEditorInitial(rec.partEditor)
+      setPartEditorDraft(rec.partEditor)
+      setAddingItem(true)
+    }
+    setRecovery({ kind: 'restored', savedAt: rec.savedAt })
+  }
   // Customer photos are private: staff see signed URLs for their shop only.
   const photoUrl = useCustomerPhotos([selected?.front_image_url, selected?.rear_image_url], STAFF_PHOTO_ACCESS)
   // Custom and preconfigured leads share this quote workflow. Only custom-build
   // areas can arrive unpriced; preconfigured parts carry configured prices.
   const isCustom = !!lead?.is_custom
   const unpricedLeadParts = partsNeedingPrice(Array.isArray(lead?.selected_parts) ? lead!.selected_parts : [], isCustom)
-  const editable = !!selected && selected.status === 'draft' && !readOnly && !!form
+  const editable = !!selected && selected.status === 'draft' && !readOnly && !!form && recovery?.kind !== 'conflict'
 
   const totals = useMemo(() => {
     if (form) return calculateQuoteTotals(form)
@@ -127,10 +266,13 @@ export default function QuoteBuilderPage() {
 
   const selectQuote = (q: Quote) => {
     if (dirty && !window.confirm('Discard unsaved changes to this draft?')) return
+    if (dirty) forgetDraft(selected?.id)
     setSelectedId(q.id)
     setForm(q.status === 'draft' ? formFromQuote(q) : null)
+    setBaseUpdatedAt(q.updated_at)
     setDirty(false)
     setDepositTouched(false)
+    setRecovery(null)
     setMessage(null)
   }
 
@@ -227,7 +369,12 @@ export default function QuoteBuilderPage() {
     const saved = normalizeQuote(data as Quote)
     setQuotes((prev) => prev.map((q) => (q.id === saved.id ? saved : q)))
     setForm(formFromQuote(saved))
+    setBaseUpdatedAt(saved.updated_at)
     setDirty(false)
+    // Saved: the local recovery copy is no longer needed. (A failed save
+    // returns above and keeps it.)
+    forgetDraft(saved.id)
+    setRecovery(null)
     return true
   }
 
@@ -335,6 +482,7 @@ export default function QuoteBuilderPage() {
     <button
       onClick={() => {
         if (dirty && !window.confirm('Discard unsaved changes to this draft?')) return
+        if (dirty) forgetDraft(selected?.id)
         navigate(`/dashboard/leads/${lead.id}`)
       }}
       className="flex items-center gap-2 text-sm text-zinc-500 hover:text-zinc-700 mb-4 transition-colors"
@@ -427,6 +575,15 @@ export default function QuoteBuilderPage() {
             )}
           </div>
 
+          {recovery && (
+            <RecoveryNotice
+              recovery={recovery}
+              quoteIsDraft={selected.status === 'draft'}
+              canRestore={selected.status === 'draft' && !readOnly}
+              onRestore={applyConflictingDraft}
+              onDiscard={discardRecovery}
+            />
+          )}
           {selected.status !== 'draft' && (
             <div className="flex items-start gap-2 mt-4 text-xs text-zinc-600 bg-zinc-50 border border-zinc-200 rounded-lg px-3 py-2">
               <Lock size={14} className="text-zinc-400 flex-shrink-0 mt-0.5" />
@@ -792,10 +949,21 @@ export default function QuoteBuilderPage() {
           frontUrl={photoUrl(selected.front_image_url)}
           rearUrl={photoUrl(selected.rear_image_url)}
           existingParts={form!.selected_parts}
-          onCancel={() => setAddingItem(false)}
+          initialDraft={partEditorInitial}
+          onDraftChange={setPartEditorDraft}
+          onCancel={() => {
+            // Cancelling the item discards it; with no other unsaved edits the
+            // recovery copy goes too.
+            setAddingItem(false)
+            setPartEditorDraft(null)
+            setPartEditorInitial(null)
+            if (!dirty) forgetDraft(selected.id)
+          }}
           onAdd={(part) => {
             update({ selected_parts: [...form!.selected_parts, part] })
             setAddingItem(false)
+            setPartEditorDraft(null)
+            setPartEditorInitial(null)
           }}
         />
       )}
@@ -903,6 +1071,44 @@ function QuoteDepositSection({ editable, form, quote, errors, leadDeposit, input
         </div>
       )}
       {existingNote}
+    </div>
+  )
+}
+
+function RecoveryNotice({ recovery, quoteIsDraft, canRestore, onRestore, onDiscard }: {
+  recovery: NonNullable<Recovery>
+  quoteIsDraft: boolean
+  canRestore: boolean
+  onRestore: () => void
+  onDiscard: () => void
+}) {
+  const btn = 'font-medium bg-white border rounded-md px-2.5 py-1 transition-colors'
+  if (recovery.kind === 'restored') {
+    return (
+      <div role="status" className="flex flex-wrap items-start justify-between gap-2 mt-4 text-xs text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">
+        <span className="flex items-start gap-2">
+          <RefreshCw size={14} className="flex-shrink-0 mt-0.5" />
+          Recovered unsaved changes from {formatDateTime(recovery.savedAt)}. Save the draft to keep them.
+        </span>
+        <button onClick={onDiscard} className={`${btn} text-sky-800 border-sky-300 hover:bg-sky-100`}>Discard changes</button>
+      </div>
+    )
+  }
+  const when = formatDateTime(recovery.record.savedAt)
+  return (
+    <div role="alert" className="flex flex-wrap items-start justify-between gap-2 mt-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+      <span className="flex items-start gap-2">
+        <AlertCircle size={14} className="flex-shrink-0 mt-0.5" />
+        {quoteIsDraft
+          ? `You have unsaved changes from ${when}, but this draft was saved again after they were made. The newer saved version is shown. Restore your unsaved changes (saving them would replace the newer version) or discard them.`
+          : `You have unsaved changes from ${when}, but this quote has been sent since, so they can't be applied.`}
+      </span>
+      <span className="flex gap-2">
+        {canRestore && (
+          <button onClick={onRestore} className={`${btn} text-amber-800 border-amber-300 hover:bg-amber-100`}>Restore my changes</button>
+        )}
+        <button onClick={onDiscard} className={`${btn} text-amber-800 border-amber-300 hover:bg-amber-100`}>Discard them</button>
+      </span>
     </div>
   )
 }

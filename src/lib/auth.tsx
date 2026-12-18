@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, useCallback, ReactNode } from 'react'
 import { Session, User } from '@supabase/supabase-js'
 import { supabase, Profile } from './supabase'
+import { browserDraftStorage, clearAllQuoteDrafts } from './quoteDraftRecovery'
 
 type AuthContextValue = {
   session: Session | null
@@ -22,9 +23,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [loading, setLoading] = useState(true)
   const [profileLoading, setProfileLoading] = useState(false)
+  // Whose profile is currently loaded, so a session refresh for the same user
+  // (e.g. when a phone brings the app back from the background) reloads it
+  // quietly instead of flipping profileLoading, which would unmount the open
+  // page and lose unsaved work.
+  const loadedProfileUid = useRef<string | null>(null)
 
-  const loadProfile = useCallback(async (uid: string) => {
-    setProfileLoading(true)
+  const loadProfile = useCallback(async (uid: string, opts?: { quiet?: boolean }) => {
+    const quiet = !!opts?.quiet && loadedProfileUid.current === uid
+    if (!quiet) setProfileLoading(true)
     try {
       const { data, error } = await supabase
         .from('profiles')
@@ -36,8 +43,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return
       }
       setProfile(data as Profile | null)
+      loadedProfileUid.current = data ? uid : null
     } finally {
-      setProfileLoading(false)
+      if (!quiet) setProfileLoading(false)
     }
   }, [])
 
@@ -97,10 +105,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(session?.user ?? null)
       if (session?.user?.id) {
         const uid = session.user.id
+        // A different account: drop the old profile at once so nothing renders
+        // with it while the new one loads.
+        if (loadedProfileUid.current && loadedProfileUid.current !== uid) {
+          loadedProfileUid.current = null
+          setProfile(null)
+        }
         // Defer the Supabase call so it does not run inside the auth callback
         // (calling supabase directly here can deadlock the client).
-        setTimeout(() => { loadProfile(uid) }, 0)
+        setTimeout(() => { loadProfile(uid, { quiet: true }) }, 0)
       } else {
+        loadedProfileUid.current = null
         setProfile(null)
       }
     })
@@ -149,6 +164,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut()
+    // Unsaved quote edits are kept per user on this device; an explicit sign-out
+    // removes them so prices and internal notes don't stay behind.
+    clearAllQuoteDrafts(browserDraftStorage())
+    loadedProfileUid.current = null
     setProfile(null)
   }, [])
 
