@@ -320,7 +320,7 @@ export default function VehicleEmbed() {
           <div className="bg-obsidian-900/90 backdrop-blur-xl border border-white/10 border-t-white/20 rounded-xl px-3 py-2 shadow-glass-card whitespace-nowrap">
             <p className="text-sm font-semibold text-white">{tooltip.name}</p>
             <div className="flex items-center gap-2 mt-0.5">
-              {tooltip.price > 0 && (
+              {tooltip.price > 0 && !vehicle?.quote_only && (
                 <span className="text-xs text-cobalt-300 font-medium">From {formatCurrency(tooltip.price)}</span>
               )}
               {tooltip.hasLink && (

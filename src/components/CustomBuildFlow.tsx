@@ -1,6 +1,8 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { supabase, Shop, CustomPartBox } from '../lib/supabase'
-import { CUSTOMER_UPLOADS_BUCKET, customerUploadError, customerUploadObjectName, customerUploadRef, newUploadKey } from '../lib/customerPhotos'
+import { customerUploadError } from '../lib/customerPhotos'
+// Private uploads, request-bound upload session and local previews.
+import { type UploadSession, newUploadSession, previewUrl, uploadImage } from '../lib/customerUploads'
 import { TRACE_DOT_PX, TRACE_FIRST_DOT_PX, isOnFirstPoint, traceDotTransform } from '../lib/tracingDots'
 import { isPinBox, isPinTap, pinBox, pinNumbers } from '../lib/photoPins'
 import PhotoPin from './PhotoPin'
@@ -37,32 +39,6 @@ type MarkPartExampleConfig = { src: string; alt: string; pinX: number; pinY: num
 const MARK_PART_EXAMPLE: MarkPartExampleConfig | null = null
 
 type CustomItem = CustomBuildItem
-
-// The bucket is private: visitors cannot read uploads back, so the flow
-// previews each file it uploaded from a local object URL.
-const localPreviews = new Map<string, string>()
-
-function previewUrl(path: string | null): string | null {
-  return path ? localPreviews.get(path) ?? null : null
-}
-
-// One upload session per custom request: its photos go under the session's
-// upload ref, and the request is submitted with the key that proves ownership.
-type UploadSession = { key: string; ref: Promise<string> }
-
-function newUploadSession(): UploadSession {
-  const key = newUploadKey()
-  return { key, ref: customerUploadRef(key) }
-}
-
-async function uploadImage(shopId: string, session: UploadSession, file: File): Promise<string | null> {
-  const path = customerUploadObjectName(shopId, await session.ref, file)
-  if (!path) return null
-  const { error } = await supabase.storage.from(CUSTOMER_UPLOADS_BUCKET).upload(path, file, { upsert: false, contentType: file.type })
-  if (error) return null
-  localPreviews.set(path, URL.createObjectURL(file))
-  return path
-}
 
 export default function CustomBuildFlow({
   shop, shopId, initialEmail, initialPaintCode, onBack,

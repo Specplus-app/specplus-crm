@@ -94,12 +94,14 @@ export function buildSignature(parts: PartEntry[]): string {
 
 // True when a preconfigured lead's saved build no longer matches a quote's
 // parts, e.g. after "Edit build". Custom leads are excluded: their areas are
-// priced inside the quote, so the lead and quote differ by design.
+// priced inside the quote, so the lead and quote differ by design. So are
+// "Request a Quote" gallery leads, whose parts arrive unpriced.
 export function leadBuildDiffersFromQuote(
   lead: Pick<Lead, 'is_custom' | 'selected_parts'>,
   quote: Pick<Quote, 'selected_parts'>,
 ): boolean {
   if (lead.is_custom) return false
+  if (Array.isArray(lead.selected_parts) && lead.selected_parts.some((p) => p?.quote_request === true)) return false
   return buildSignature(lead.selected_parts) !== buildSignature(quote.selected_parts)
 }
 

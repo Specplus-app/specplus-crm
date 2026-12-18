@@ -3,6 +3,9 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { supabase, Vehicle, VehiclePart, PartGroup, PartPaintStyle, PartOption, Shop, formatCurrency, getHighlightColor, ShipSize, shipSizeRank, estimateLeadTimeDays, DEFAULT_LEAD_TIME_MULTIPLIER, shapedPartsOnView } from '../lib/supabase'
 import { pickPartAtPoint } from '../lib/svgHit'
 import CustomBuildFlow from '../components/CustomBuildFlow'
+import QuoteRequestPartSheet, { type QuoteRequestDetails } from '../components/QuoteRequestPartSheet'
+import { newUploadSession } from '../lib/customerUploads'
+import { QUOTE_REQUEST_LEAD_TOTALS, quoteRequestChoiceLabel, quoteRequestPartEntries } from '../lib/galleryQuoteRequest'
 import { Shield, Car, ArrowLeft, ArrowRight, Check, Mail, Phone, User, MapPin, Send, CheckCircle2, AlertCircle, Layers, X, Palette, Plus, Clock, Calendar, Hash, Minus, Hand, RotateCcw, Upload } from 'lucide-react'
 
 type SelectedPart = {
@@ -58,6 +61,11 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
   const [paintStyles, setPaintStyles] = useState<PartPaintStyle[]>([])
   const [partOptions, setPartOptions] = useState<PartOption[]>([])
   const [detailPart, setDetailPart] = useState<VehiclePart | null>(null)
+  // "Request a Quote" vehicles (vehicles.quote_only): per-part choice, notes and
+  // example photos, and the request's private upload session.
+  const [requestDetails, setRequestDetails] = useState<Map<string, QuoteRequestDetails>>(new Map())
+  const [requestPart, setRequestPart] = useState<VehiclePart | null>(null)
+  const [uploadSession, setUploadSession] = useState(newUploadSession)
   const [hoveredPartId, setHoveredPartId] = useState<string | null>(null)
   const [showAvailable, setShowAvailable] = useState(false)
   const svgRef = useRef<SVGSVGElement>(null)
@@ -163,6 +171,8 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
   const selectVehicle = useCallback(async (vehicle: Vehicle) => {
     setSelectedVehicle(vehicle)
     setSelectedParts(new Map())
+    setRequestDetails(new Map())
+    setRequestPart(null)
     setActiveView('front')
     const [partsRes, groupsRes] = await Promise.all([
       supabase.from('vehicle_parts').select('*').eq('vehicle_id', vehicle.id).order('sort_order', { ascending: true }),
@@ -197,7 +207,15 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
     return groups.find((g) => g.id === groupId)?.name ?? null
   }, [groups])
 
+  const quoteOnly = !!selectedVehicle?.quote_only
+
   const handlePartClick = (part: VehiclePart) => {
+    // Quote-only: tapping a part opens its request sheet (add, edit or remove),
+    // so a stray tap never drops the customer's notes and photos.
+    if (quoteOnly) {
+      setRequestPart(part)
+      return
+    }
     if (selectedParts.has(part.id)) {
       setSelectedParts((prev) => { const next = new Map(prev); next.delete(part.id); return next })
       return
@@ -234,6 +252,25 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
       return next
     })
     setDetailPart(null)
+  }
+
+  const saveRequestPart = (part: VehiclePart, details: QuoteRequestDetails) => {
+    setSelectedParts((prev) => {
+      const next = new Map(prev)
+      next.set(part.id, {
+        id: part.id, name: part.name, type: details.type, price: 0,
+        highlight_color: part.highlight_color, ship_size: part.ship_size, lead_time_days: part.lead_time_days,
+      })
+      return next
+    })
+    setRequestDetails((prev) => new Map(prev).set(part.id, details))
+    setRequestPart(null)
+  }
+
+  const removeRequestPart = (partId: string) => {
+    setSelectedParts((prev) => { const next = new Map(prev); next.delete(partId); return next })
+    setRequestDetails((prev) => { const next = new Map(prev); next.delete(partId); return next })
+    setRequestPart(null)
   }
 
   const handleSwapType = (partId: string) => {
@@ -282,6 +319,20 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
     setSubmitting(true)
     setError(null)
 
+    // Quote-only vehicles submit every selected part unpriced, with the
+    // customer's choice, notes and example photos, for the shop to price.
+    const requestItems = selectedList.map((p) => {
+      const d = requestDetails.get(p.id)
+      return {
+        id: p.id, name: p.name, type: d?.type ?? p.type, notes: d?.notes ?? '', photo_paths: d?.photos ?? [],
+        ship_size: p.ship_size, lead_time_days: p.lead_time_days,
+      }
+    })
+    const hasPhotos = requestItems.some((it) => it.photo_paths.length > 0)
+    const pricing = quoteOnly
+      ? { selected_parts: quoteRequestPartEntries(requestItems), ...QUOTE_REQUEST_LEAD_TOTALS, ...(hasPhotos ? { upload_key: uploadSession.key } : {}) }
+      : { selected_parts: selectedList, parts_total: partsTotal, shipping_total: shippingTotal, grand_total: grandTotal, estimated_lead_time_days: leadTimeDays }
+
     const { error: insertError } = await supabase.from('leads').insert({
       shop_id: shopId,
       customer_name: customerName.trim(),
@@ -294,11 +345,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
       vehicle_id: selectedVehicle.id,
       vehicle_name: selectedVehicle.name,
       fulfillment_mode: fulfillmentMode,
-      selected_parts: selectedList,
-      parts_total: partsTotal,
-      shipping_total: shippingTotal,
-      grand_total: grandTotal,
-      estimated_lead_time_days: leadTimeDays,
+      ...pricing,
       status: 'new',
     })
 
@@ -316,6 +363,9 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
     setShowCheckout(false)
     setSelectedVehicle(null)
     setSelectedParts(new Map())
+    setRequestDetails(new Map())
+    setRequestPart(null)
+    setUploadSession(newUploadSession())
     setDetailPart(null)
     setCustomMode(false)
     setActiveView('front')
@@ -362,7 +412,9 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
             </div>
             <h1 className="text-2xl font-bold text-white mb-2 tracking-tight">Request Submitted!</h1>
             <p className="text-sm text-slate-400 mb-6 leading-relaxed">
-              Your request has been submitted. The shop will review your build and confirm any applicable shipping and/or labor charges.
+              {quoteOnly
+                ? 'Your request has been submitted. The shop will review the parts you picked and send you a quote.'
+                : 'Your request has been submitted. The shop will review your build and confirm any applicable shipping and/or labor charges.'}
             </p>
             <div className="bg-obsidian-950/60 border border-white/10 rounded-2xl p-4 text-left space-y-3">
               <div className="flex items-center gap-3">
@@ -509,7 +561,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
               onClick={() => setShowCheckout(true)}
               className="flex items-center gap-2 bg-metallic-gradient text-white text-sm font-semibold rounded-xl px-4 py-2 shadow-glow-blue hover:brightness-110 transition-all"
             >
-              {selectedParts.size} {selectedParts.size === 1 ? 'part' : 'parts'} · {formatCurrency(partsTotal)}
+              {selectedParts.size} {selectedParts.size === 1 ? 'part' : 'parts'}{quoteOnly ? '' : ` · ${formatCurrency(partsTotal)}`}
               <ArrowRight size={16} />
             </button>
           )}
@@ -573,7 +625,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
                     </div>
                     <div className="p-4">
                       <h3 className="font-semibold text-slate-100">{vehicle.name}</h3>
-                      <p className="text-xs text-slate-500 mt-1">Click to customize</p>
+                      <p className="text-xs text-slate-500 mt-1">{vehicle.quote_only ? 'Tap parts to request a quote' : 'Click to customize'}</p>
                     </div>
                   </button>
                 ))}
@@ -584,7 +636,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
           <>
             {/* Back to vehicle list */}
             <button
-              onClick={() => { setSelectedVehicle(null); setSelectedParts(new Map()) }}
+              onClick={() => { setSelectedVehicle(null); setSelectedParts(new Map()); setRequestDetails(new Map()); setRequestPart(null) }}
               className="flex items-center gap-2 text-sm text-slate-500 hover:text-slate-300 mb-4 transition-colors"
             >
               <ArrowLeft size={16} />
@@ -782,8 +834,46 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
               </span>
             </div>
 
+            {/* Quote-only request list: choice, notes and photos, no prices */}
+            {quoteOnly && selectedList.length > 0 && (
+              <div className="bg-obsidian-900/60 backdrop-blur-xl border border-white/10 rounded-2xl p-5 sm:p-6 shadow-glass-card mt-6 mb-4">
+                <h3 className="text-sm font-semibold mb-1 text-slate-100">Your Request ({selectedList.length} {selectedList.length === 1 ? 'part' : 'parts'})</h3>
+                <p className="text-xs text-slate-500 mb-3">The shop will price these parts and send you a quote.</p>
+                <div className="space-y-2">
+                  {selectedList.map((part) => {
+                    const fullPart = parts.find((p) => p.id === part.id)
+                    const d = requestDetails.get(part.id)
+                    const photoCount = d?.photos.length ?? 0
+                    return (
+                      <div key={part.id} className="bg-obsidian-950/60 border border-white/5 rounded-xl p-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-slate-100 truncate">{part.name}</p>
+                            <p className={`text-xs mt-0.5 font-medium ${part.type === 'new' ? 'text-blue-300' : 'text-emerald-300'}`}>{quoteRequestChoiceLabel(part.type)}</p>
+                            {d?.notes.trim() && <p className="text-xs text-slate-400 mt-1 line-clamp-2 whitespace-pre-wrap">{d.notes.trim()}</p>}
+                            {photoCount > 0 && <p className="text-xs text-slate-500 mt-1">{photoCount} example {photoCount === 1 ? 'photo' : 'photos'}</p>}
+                          </div>
+                          <div className="flex items-center gap-3 flex-shrink-0">
+                            <button onClick={() => fullPart && setRequestPart(fullPart)} className="text-xs font-medium text-cobalt-400 hover:text-cobalt-300 transition-colors">Edit</button>
+                            <button onClick={() => removeRequestPart(part.id)} className="text-xs text-slate-500 hover:text-red-400 transition-colors">Remove</button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                <button
+                  onClick={() => setShowCheckout(true)}
+                  className="w-full mt-4 bg-metallic-gradient text-white font-bold text-sm tracking-wide rounded-xl py-4 shadow-glow-blue shadow-lg hover:brightness-110 active:scale-[0.99] transition-all flex items-center justify-center gap-2"
+                >
+                  Request a Quote
+                  <ArrowRight size={16} />
+                </button>
+              </div>
+            )}
+
             {/* Selected parts list */}
-            {selectedList.length > 0 && (
+            {!quoteOnly && selectedList.length > 0 && (
               <div className="bg-obsidian-900/60 backdrop-blur-xl border border-white/10 rounded-2xl p-6 shadow-glass-card mt-6 mb-4">
                 <h3 className="text-sm font-semibold mb-3 text-slate-100">Your Build ({selectedList.length} {selectedList.length === 1 ? 'part' : 'parts'})</h3>
                 <div className="space-y-4">
@@ -940,6 +1030,20 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
         )}
       </div>
 
+      {/* Quote-only part sheet: choice, notes, example photos */}
+      {requestPart && shopId && (
+        <QuoteRequestPartSheet
+          key={requestPart.id}
+          partName={requestPart.name}
+          shopId={shopId}
+          uploadSession={uploadSession}
+          initial={requestDetails.get(requestPart.id) ?? null}
+          onSave={(details) => saveRequestPart(requestPart, details)}
+          onRemove={selectedParts.has(requestPart.id) ? () => removeRequestPart(requestPart.id) : undefined}
+          onClose={() => setRequestPart(null)}
+        />
+      )}
+
       {/* Part detail modal */}
       {detailPart && (() => {
         const groupBoughtNew = !!detailPart.group_id && Array.from(selectedParts.values())
@@ -968,6 +1072,8 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
           shop={shop}
           selectedParts={selectedList}
           partsTotal={partsTotal}
+          quoteOnly={quoteOnly}
+          requestDetails={requestDetails}
           leadTimeDays={leadTimeDays}
           customerName={customerName}
           customerEmail={customerEmail}
@@ -1265,7 +1371,7 @@ function PartDetailModal({
 }
 
 function CheckoutModal({
-  shop, selectedParts, partsTotal, leadTimeDays,
+  shop, selectedParts, partsTotal, quoteOnly, requestDetails, leadTimeDays,
   customerName, customerEmail, customerPhone, customerState, customerAddress, paintCode, targetStartDate, fulfillmentMode,
   onNameChange, onEmailChange, onPhoneChange, onStateChange, onAddressChange, onTargetStartDateChange, onFulfillmentChange,
   onSubmit, onClose, submitting, error,
@@ -1273,6 +1379,8 @@ function CheckoutModal({
   shop: Shop
   selectedParts: SelectedPart[]
   partsTotal: number
+  quoteOnly: boolean
+  requestDetails: Map<string, QuoteRequestDetails>
   leadTimeDays: number
   customerName: string
   customerEmail: string
@@ -1312,6 +1420,24 @@ function CheckoutModal({
         )}
 
         {/* Summary */}
+        {quoteOnly ? (
+          <div className="bg-white/5 border border-white/10 rounded-xl p-3 mb-4">
+            <p className="text-xs text-slate-500 mb-2">Parts to quote</p>
+            {selectedParts.map((part) => {
+              const d = requestDetails.get(part.id)
+              const photoCount = d?.photos.length ?? 0
+              return (
+                <div key={part.id} className="py-1 flex justify-between gap-3 text-sm">
+                  <span className="text-slate-300 min-w-0 truncate">{part.name}</span>
+                  <span className="text-slate-500 flex-shrink-0 text-xs mt-0.5">
+                    {quoteRequestChoiceLabel(part.type)}{photoCount > 0 ? ` · ${photoCount} ${photoCount === 1 ? 'photo' : 'photos'}` : ''}
+                  </span>
+                </div>
+              )
+            })}
+            <p className="text-xs text-slate-500 pt-2 mt-1 border-t border-white/10">The shop will price your parts and send you a quote.</p>
+          </div>
+        ) : (
         <div className="bg-white/5 border border-white/10 rounded-xl p-3 mb-4">
           <p className="text-xs text-slate-500 mb-2">Build Summary</p>
           {(() => {
@@ -1408,6 +1534,7 @@ function CheckoutModal({
             </div>
           )}
         </div>
+        )}
 
         {/* Form */}
         <div className="space-y-3">

@@ -501,6 +501,18 @@ export default function VehicleBuilder() {
     }
   }
 
+  // "Request a Quote" mode: customers pick parts without seeing prices and the
+  // shop prices each one from the lead. Part prices stay saved either way.
+  const handleSetQuoteOnly = async (quoteOnly: boolean) => {
+    if (readOnly || !vehicle || isTemplate) return
+    const { error } = await supabase.from('vehicles').update({ quote_only: quoteOnly }).eq('id', vehicle.id)
+    if (error) {
+      console.error('Failed to update pricing mode:', error.message)
+    } else {
+      setVehicle({ ...vehicle, quote_only: quoteOnly })
+    }
+  }
+
   // ── Group CRUD ────────────────────────────────────────────────────────────
   const handleCreateGroup = async () => {
     if (readOnly) return
@@ -702,6 +714,39 @@ export default function VehicleBuilder() {
             ? ' · Template — push to shops to let them fill in pricing'
             : ` · ${vehicle.status === 'published' ? 'Visible to customers' : 'Draft — not visible to customers'}`}
         </p>
+
+        {!isTemplate && (
+          <div className="bg-white border border-zinc-200 rounded-xl p-4 mb-6">
+            <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2">Customer pricing</p>
+            <div className="flex flex-col sm:flex-row gap-2" role="radiogroup" aria-label="Customer pricing">
+              {([
+                [false, 'Show prices', 'Customers see your part prices and submit a priced build.'],
+                [true, 'Request a Quote', 'Customers pick parts, add notes and photos, and you price each part.'],
+              ] as const).map(([value, label, hint]) => {
+                const active = !!vehicle.quote_only === value
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={readOnly}
+                    onClick={() => { if (!active) handleSetQuoteOnly(value) }}
+                    className={`flex-1 text-left rounded-lg border px-3 py-2.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                      active ? 'border-brand-500 bg-brand-50' : 'border-zinc-200 hover:border-zinc-300'
+                    }`}
+                  >
+                    <span className="block text-sm font-semibold text-zinc-900">{label}</span>
+                    <span className="block text-xs text-zinc-500 mt-0.5">{hint}</span>
+                  </button>
+                )
+              })}
+            </div>
+            {vehicle.quote_only && (
+              <p className="text-xs text-zinc-500 mt-2">Your saved part prices are kept and are not shown to customers while this is on.</p>
+            )}
+          </div>
+        )}
 
         {/* View toggle */}
         <div className="flex items-center gap-2 mb-4">
