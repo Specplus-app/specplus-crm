@@ -18,6 +18,7 @@ import {
 } from '../lib/deposits'
 import QuoteVehiclePhotos from '../components/QuoteVehiclePhotos'
 import QuoteBuildItemEditor from '../components/QuoteBuildItemEditor'
+import { isQuoteRequestLead } from '../lib/galleryQuoteRequest'
 import { STAFF_PHOTO_ACCESS, useCustomerPhotos } from '../lib/customerPhotos'
 import {
   AlertCircle, ArrowLeft, Check, Copy, ExternalLink, FileText, Loader2, Lock, Plus, RefreshCw, Save, Send, Trash2, Wallet,
@@ -246,6 +247,9 @@ export default function QuoteBuilderPage() {
   // Custom and preconfigured leads share this quote workflow. Only custom-build
   // areas can arrive unpriced; preconfigured parts carry configured prices.
   const isCustom = !!lead?.is_custom
+  // Custom builds and "Request a Quote" gallery leads arrive unpriced and are
+  // priced by the shop; preconfigured builds carry the configured prices.
+  const pricedByShop = isCustom || (!!lead && isQuoteRequestLead(lead))
   const unpricedLeadParts = partsNeedingPrice(Array.isArray(lead?.selected_parts) ? lead!.selected_parts : [], isCustom)
   const editable = !!selected && selected.status === 'draft' && !readOnly && !!form && recovery?.kind !== 'conflict'
 
@@ -501,7 +505,7 @@ export default function QuoteBuilderPage() {
             <FileText size={36} className="mx-auto text-zinc-300 mb-3" />
             <h1 className="text-lg font-bold text-zinc-900">Customer quote for {lead.customer_name}</h1>
             <p className="text-sm text-zinc-500 mt-1 mb-5">
-              {isCustom
+              {pricedByShop
                 ? 'Review the requested areas, adjust the build and pricing, then send the finished quote to the customer.'
                 : 'Review the configured build and pricing, confirm shipping and any labor, then send the quote to the customer.'}
             </p>
@@ -634,7 +638,7 @@ export default function QuoteBuilderPage() {
                   <h2 className="text-sm font-semibold text-zinc-900 mb-1">Selected Parts ({parts.length})</h2>
                   <p className="text-xs text-zinc-500">
                     {editable
-                      ? isCustom
+                      ? pricedByShop
                         ? 'Prices, added and removed items apply to this quote only — the original lead stays as submitted.'
                         : 'Started from the configured build and prices. Changes here apply to this quote only — the lead keeps its build.'
                       : 'Prices here apply to this quote only.'}
@@ -811,7 +815,7 @@ export default function QuoteBuilderPage() {
                 <div className="space-y-3 mb-4">
                   <Field label="Shipping">
                     <NumberField value={form!.shipping_total} prefix="$" className={inputCls} onChange={(shipping_total) => update({ shipping_total })} />
-                    {!isCustom && (
+                    {!pricedByShop && (
                       <p className="text-[11px] text-zinc-500 mt-1">
                         Configured estimate: {formatCurrency(initialQuoteValues(lead).shipping_total)} ({lead.fulfillment_mode === 'mail' ? 'mail-order' : 'local drop-off'}). Review before sending.
                       </p>

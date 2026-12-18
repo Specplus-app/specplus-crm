@@ -128,6 +128,9 @@ export type PartEntry = {
   selected_options?: { id: string; name: string; price: number }[]
   notes?: string | null
   reference_image_path?: string | null
+  // Every example photo for a gallery quote request (the first is also kept in
+  // reference_image_path, which older screens read).
+  reference_image_paths?: string[] | null
   box?: CustomPartBox | null
   svg_path?: string | null
   alt_view_svg_path?: string | null
@@ -137,6 +140,9 @@ export type PartEntry = {
   ship_size?: ShipSize
   lead_time_days?: number
   priced?: boolean
+  // Submitted from a "Request a Quote" gallery vehicle: no price was shown to
+  // the customer and the shop prices it from the lead.
+  quote_request?: boolean
 }
 
 export type PartGroup = {
@@ -338,6 +344,8 @@ export type Vehicle = {
   rear_image_path: string | null
   is_template: boolean
   template_source_id: string | null
+  // "Request a Quote" mode: the gallery hides prices and submits parts unpriced.
+  quote_only?: boolean
   created_at: string
   updated_at: string
 }

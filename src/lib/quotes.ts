@@ -1,6 +1,7 @@
 import { supabase, formatCurrency, Lead, LeadEvent, LeadStatus, LEAD_STATUSES, PartEntry, Quote, QuoteLineItem, QuoteStatus } from './supabase'
 import { ensureDraftQuote, initialQuoteValues, type EnsureDraftResult } from './quoteRules'
 import { formatDateOnly, isDateOnly } from './scheduleDates'
+import { applyPartPricing } from './galleryQuoteRequest'
 
 // Customer quote links always point at the public quotes domain, matching the
 // shop customizer link on the dashboard. Use this for anything a customer
@@ -201,6 +202,27 @@ export async function openDraftQuote(lead: Lead, options: { revise: boolean }): 
     createInitial: () => createInitialQuote(lead),
     createRevision: (previous) => createQuoteRevision(previous),
   }, options)
+}
+
+// A part priced from the lead ("Price this part") updates the same line on the
+// lead's open draft quote, matched by part id. It never adds a line, and sent
+// quotes are never touched (a revision picks the new price up from the lead).
+export async function applyPartPricingToDraftQuote(leadId: string, priced: PartEntry): Promise<{ updated: number; error: string | null }> {
+  const { data, error } = await supabase.from('quotes').select('id, selected_parts').eq('lead_id', leadId).eq('status', 'draft')
+  if (error) return { updated: 0, error: error.message }
+  let updated = 0
+  for (const row of (data ?? []) as Pick<Quote, 'id' | 'selected_parts'>[]) {
+    const parts = Array.isArray(row.selected_parts) ? row.selected_parts : []
+    if (!parts.some((p) => p.id === priced.id)) continue
+    const { error: updateError } = await supabase
+      .from('quotes')
+      .update({ selected_parts: applyPartPricing(parts, priced) })
+      .eq('id', row.id)
+      .eq('status', 'draft')
+    if (updateError) return { updated, error: updateError.message }
+    updated++
+  }
+  return { updated, error: null }
 }
 
 // Numeric columns can arrive from PostgREST as strings; normalize once.

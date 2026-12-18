@@ -14,6 +14,8 @@ import BuildSheetShareControl from '../components/BuildSheetShareControl'
 import LegacyPhotoSharing from '../components/LegacyPhotoSharing'
 import { STAFF_PHOTO_ACCESS, useCustomerPhotos } from '../lib/customerPhotos'
 import { isPinBox, pinNumbers } from '../lib/photoPins'
+import { applyPartPricing, isQuoteRequestLead, isQuoteRequestPart, partReferencePhotos, quoteRequestChoiceLabel } from '../lib/galleryQuoteRequest'
+import { applyPartPricingToDraftQuote, partNeedsPrice } from '../lib/quotes'
 import PhotoPin from '../components/PhotoPin'
 import { ArrowLeft, Mail, Phone, MapPin, Calendar, DollarSign, Package, Send, User, Clock, Layers, Palette, Image as ImageIcon, Pencil, PencilRuler, type LucideIcon } from 'lucide-react'
 
@@ -92,7 +94,14 @@ function PhotoOverlays({ boxes, pinNos, onPick }: { boxes: PartEntry[]; pinNos: 
   )
 }
 
-function TemplateOverlays({ parts }: { parts: PartEntry[] }) {
+// onPick: when given, parts from a "Request a Quote" gallery vehicle are
+// tappable and open the same "Price this part" editor as custom-build areas.
+function TemplateOverlays({ parts, onPick }: { parts: PartEntry[]; onPick?: (p: PartEntry) => void }) {
+  const pickable = (p: PartEntry) => !!onPick && isQuoteRequestPart(p)
+  const label = (p: PartEntry) => {
+    if (isQuoteRequestPart(p)) return `${p.name} \u00b7 ${p.priced ? formatCurrency(p.price) : 'Set price'}`
+    return `${p.name}${p.price > 0 ? ` \u00b7 ${formatCurrency(p.price)}` : ''}`
+  }
   return (
     <>
       <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -106,19 +115,36 @@ function TemplateOverlays({ parts }: { parts: PartEntry[] }) {
               stroke={c.stroke}
               strokeWidth={0.4}
               vectorEffect="non-scaling-stroke"
-            />
+              className={pickable(p) ? 'cursor-pointer' : undefined}
+              onClick={pickable(p) ? () => onPick!(p) : undefined}
+              data-part-id={p.id}
+            >
+              {pickable(p) && <title>{`${p.name} — tap to price`}</title>}
+            </path>
           )
         })}
       </svg>
       {parts.map((p) => {
         const a = svgPathAnchor(p.svg_path!)
-        return (
+        const style = { left: `${a.x}%`, top: `${a.y}%`, transform: 'translateY(-115%)' }
+        return pickable(p) ? (
+          <button
+            key={`lbl-${p.id}`}
+            type="button"
+            onClick={() => onPick!(p)}
+            aria-label={`Price ${p.name}`}
+            className={`absolute whitespace-nowrap text-[10px] font-semibold px-1.5 py-0.5 rounded text-white transition-colors ${p.priced ? 'bg-zinc-900/90 hover:bg-zinc-900' : 'bg-brand-600 hover:bg-brand-700'}`}
+            style={style}
+          >
+            {label(p)}
+          </button>
+        ) : (
           <span
             key={`lbl-${p.id}`}
             className="absolute whitespace-nowrap text-[10px] font-semibold px-1.5 py-0.5 rounded bg-zinc-900/90 text-white pointer-events-none"
-            style={{ left: `${a.x}%`, top: `${a.y}%`, transform: 'translateY(-115%)' }}
+            style={style}
           >
-            {p.name}{p.price > 0 ? ` \u00b7 ${formatCurrency(p.price)}` : ''}
+            {label(p)}
           </span>
         )
       })}
@@ -152,6 +178,7 @@ export default function LeadDetailPage() {
   const [leadMultiplier, setLeadMultiplier] = useState<number>(DEFAULT_LEAD_TIME_MULTIPLIER)
   const [pricingItem, setPricingItem] = useState<PartEntry | null>(null)
   const [savingPrice, setSavingPrice] = useState(false)
+  const [priceError, setPriceError] = useState<string | null>(null)
   const [enlarged, setEnlarged] = useState<{ url: string; label: string; view: 'front' | 'rear' } | null>(null)
   const [templateImages, setTemplateImages] = useState<{ front: string | null; rear: string | null }>({ front: null, rear: null })
   const [partShapes, setPartShapes] = useState<Map<string, { svg_path: string | null; alt_view_svg_path: string | null; view: 'front' | 'rear' }>>(new Map())
@@ -161,7 +188,7 @@ export default function LeadDetailPage() {
     [
       lead?.front_image_url,
       lead?.rear_image_url,
-      ...(Array.isArray(lead?.selected_parts) ? lead!.selected_parts : []).map((p) => p.reference_image_path),
+      ...(Array.isArray(lead?.selected_parts) ? lead!.selected_parts : []).flatMap((p) => partReferencePhotos(p)),
     ],
     STAFF_PHOTO_ACCESS,
   )
@@ -243,9 +270,9 @@ export default function LeadDetailPage() {
   const handleSavePrice = async (updated: PartEntry) => {
     if (!lead) return
     setSavingPrice(true)
-    const parts = (Array.isArray(lead.selected_parts) ? lead.selected_parts : []).map((p) =>
-      p.id === updated.id ? updated : p
-    )
+    setPriceError(null)
+    // Updates the part's own line (matched by id); never adds one.
+    const parts = applyPartPricing(Array.isArray(lead.selected_parts) ? lead.selected_parts : [], updated)
     const partsTotal = parts.reduce((sum, p) => sum + (p.price || 0), 0)
     const shippingTotal = lead.fulfillment_mode === 'mail'
       ? parts.reduce((sum, p) => sum + (shipRates[p.ship_size ?? 'medium'] ?? 0), 0)
@@ -262,7 +289,17 @@ export default function LeadDetailPage() {
     setSavingPrice(false)
     if (error) {
       console.error('Failed to save price:', error.message)
+      setPriceError('Could not save the price. Please try again.')
       return
+    }
+    // A gallery quote request priced here also updates the same line on an
+    // open draft quote, so the quote needs no separate line-item edit.
+    if (isQuoteRequestPart(updated)) {
+      const sync = await applyPartPricingToDraftQuote(lead.id, updated)
+      if (sync.error) {
+        console.error('Failed to update the draft quote:', sync.error)
+        setPriceError('Price saved on the lead, but the open draft quote could not be updated. Set it in the quote editor.')
+      }
     }
     setLead({
       ...lead,
@@ -349,6 +386,10 @@ export default function LeadDetailPage() {
     return shape?.svg_path ? { ...p, svg_path: shape.svg_path, alt_view_svg_path: shape.alt_view_svg_path, view: shape.view } : p
   })
   const hasTemplatePhotos = !lead.is_custom && (templateImages.front || templateImages.rear)
+  // A "Request a Quote" gallery lead: the shop prices each part from here.
+  const quoteRequest = isQuoteRequestLead(lead)
+  const needingPrice = parts.filter((p) => partNeedsPrice(p, lead.is_custom))
+  const pickTemplatePart = quoteRequest && !readOnly ? setPricingItem : undefined
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -371,6 +412,11 @@ export default function LeadDetailPage() {
                 {lead.is_custom && (
                   <span className="inline-flex items-center gap-1 text-xs font-medium bg-amber-100 text-amber-700 border border-amber-200 rounded-full px-2 py-0.5">
                     <PencilRuler size={11} /> Custom build
+                  </span>
+                )}
+                {quoteRequest && (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium bg-brand-50 text-brand-700 border border-brand-200 rounded-full px-2 py-0.5">
+                    <DollarSign size={11} /> Quote request
                   </span>
                 )}
               </div>
@@ -448,7 +494,9 @@ export default function LeadDetailPage() {
               <ImageIcon size={16} className="text-zinc-400" />
               Selected Parts
             </h2>
-            <p className="text-xs text-zinc-500 mb-3">The areas the customer chose, highlighted on the vehicle.</p>
+            <p className="text-xs text-zinc-500 mb-3">
+              {pickTemplatePart ? 'The parts the customer chose. Tap a highlighted part to price it.' : 'The areas the customer chose, highlighted on the vehicle.'}
+            </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {([['Front 3/4', 'front', templateImages.front], ['Rear', 'rear', templateImages.rear]] as const).map(([label, view, url]) => {
                 if (!url) return null
@@ -457,7 +505,7 @@ export default function LeadDetailPage() {
                   <div key={label}>
                     <div className="relative rounded-lg overflow-hidden border border-zinc-200 select-none">
                       <img src={url} alt={label} className="w-full h-auto block" />
-                      <TemplateOverlays parts={shapes} />
+                      <TemplateOverlays parts={shapes} onPick={pickTemplatePart} />
                     </div>
                     <div className="flex items-center justify-between mt-1">
                       <span className="text-xs text-zinc-500">{label}</span>
@@ -476,10 +524,15 @@ export default function LeadDetailPage() {
             <DollarSign size={16} className="text-zinc-400" />
             Pricing Summary
           </h2>
-          {lead.is_custom && parts.some((p) => !p.priced) && (
+          {(lead.is_custom || quoteRequest) && needingPrice.length > 0 && (
             <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
-              {parts.filter((p) => !p.priced).length} of {parts.length} parts still need pricing. Click a highlighted area on the customer photos, or a part below, to set its price.
+              {needingPrice.length} of {parts.length} parts still need pricing. {lead.is_custom
+                ? 'Click a highlighted area on the customer photos, or a part below, to set its price.'
+                : 'Tap a highlighted part on the vehicle, or a part below, to set its price.'}
             </p>
+          )}
+          {priceError && (
+            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{priceError}</p>
           )}
           <div className="space-y-1.5 text-sm">
             <div className="flex justify-between text-zinc-600">
@@ -502,7 +555,7 @@ export default function LeadDetailPage() {
           <div className="bg-white rounded-2xl border border-zinc-200 p-6 mb-4">
             <div className="flex items-center justify-between gap-3 mb-4">
               <h2 className="text-sm font-semibold text-zinc-900">Build Details ({parts.length} {parts.length === 1 ? 'part' : 'parts'})</h2>
-              {!lead.is_custom && !readOnly && (
+              {!lead.is_custom && !quoteRequest && !readOnly && (
                 <button
                   onClick={() => setEditingPreconfiguredBuild(true)}
                   className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 bg-brand-50 hover:bg-brand-100 rounded-lg px-3 py-1.5 transition-colors"
@@ -520,19 +573,30 @@ export default function LeadDetailPage() {
                   {part.paint_style_name && (
                     <p className="text-xs text-zinc-500 mt-0.5 ml-5">Paint style: {part.paint_style_name}</p>
                   )}
+                  {isQuoteRequestPart(part) && (
+                    <p className="text-xs text-zinc-500 mt-0.5 ml-5">Customer chose: <span className="font-medium text-zinc-700">{quoteRequestChoiceLabel(part.type)}</span></p>
+                  )}
                   {part.notes && (
                     <p className="text-xs text-zinc-600 mt-0.5 ml-5 whitespace-pre-wrap">{part.notes}</p>
                   )}
-                  {part.reference_image_path && customUploadUrl(part.reference_image_path) && (
-                    <a
-                      href={customUploadUrl(part.reference_image_path)!}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline mt-0.5 ml-5"
-                    >
-                      <ImageIcon size={12} /> View reference photo
-                    </a>
-                  )}
+                  {(() => {
+                    const photos = partReferencePhotos(part)
+                    return photos.map((path, i) => {
+                      const url = customUploadUrl(path)
+                      if (!url) return null
+                      return (
+                        <a
+                          key={path}
+                          href={url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline mt-0.5 ml-5"
+                        >
+                          <ImageIcon size={12} /> {isQuoteRequestPart(part) ? `View example photo${photos.length > 1 ? ` ${i + 1}` : ''}` : 'View reference photo'}
+                        </a>
+                      )
+                    })
+                  })()}
                   {part.selected_options && part.selected_options.length > 0 && (
                     <ul className="text-xs text-zinc-500 mt-0.5 ml-5 space-y-0.5">
                       {part.selected_options.map((opt) => (
@@ -588,7 +652,7 @@ export default function LeadDetailPage() {
                       )}
                       <span className="text-sm text-zinc-700 truncate">{part.name}</span>
                     </div>
-                    {lead.is_custom ? (
+                    {lead.is_custom || isQuoteRequestPart(part) ? (
                       readOnly ? (
                         <span className="text-sm font-medium text-zinc-900 flex-shrink-0">{part.priced ? formatCurrency(part.price) : '—'}</span>
                       ) : (
@@ -752,7 +816,7 @@ export default function LeadDetailPage() {
             <div className="relative rounded-lg overflow-hidden select-none bg-black">
               <img src={enlarged.url} alt={enlarged.label} className="w-full h-auto block" />
               <PhotoOverlays boxes={parts.filter((p) => p.box && p.box.view === enlarged.view)} pinNos={pinNos} onPick={setPricingItem} />
-              <TemplateOverlays parts={enrichedParts.filter((p) => p.svg_path && p.view === enlarged.view)} />
+              <TemplateOverlays parts={enrichedParts.filter((p) => p.svg_path && p.view === enlarged.view)} onPick={pickTemplatePart} />
             </div>
           </div>
         </div>

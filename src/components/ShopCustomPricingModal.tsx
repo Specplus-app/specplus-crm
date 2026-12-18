@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { PartEntry, ShipSize, SHIP_SIZES, formatCurrency } from '../lib/supabase'
 import { STAFF_PHOTO_ACCESS, useCustomerPhotos } from '../lib/customerPhotos'
+import { isQuoteRequestPart, partReferencePhotos, quoteRequestChoiceLabel } from '../lib/galleryQuoteRequest'
 import { X, DollarSign, Truck, Clock, Image as ImageIcon, Save } from 'lucide-react'
 
 export default function ShopCustomPricingModal({
@@ -21,8 +22,11 @@ export default function ShopCustomPricingModal({
   const paintPriceNum = Math.max(0, parseFloat(paintPrice) || 0)
   const leadTimeNum = Math.max(0, Math.round(parseFloat(leadTimeDays) || 0))
   const linePrice = type === 'new' ? partCostNum + paintPriceNum : paintPriceNum
-  const photoUrl = useCustomerPhotos([item.reference_image_path], STAFF_PHOTO_ACCESS)
-  const refUrl = photoUrl(item.reference_image_path)
+  // Custom builds carry one reference photo; gallery quote requests may carry
+  // several example photos. Both are private: staff get signed URLs.
+  const photos = partReferencePhotos(item)
+  const photoUrl = useCustomerPhotos(photos, STAFF_PHOTO_ACCESS)
+  const quoteRequest = isQuoteRequestPart(item)
 
   const handleSave = () => {
     onSave({
@@ -43,23 +47,53 @@ export default function ShopCustomPricingModal({
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={onClose}>
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between p-5 border-b border-zinc-100">
-          <h2 className="text-lg font-bold text-zinc-900">Price this part</h2>
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-zinc-900">Price this part</h2>
+            <p className="text-sm text-zinc-500 truncate">{item.name}</p>
+          </div>
           <button onClick={onClose} className="text-zinc-400 hover:text-zinc-600 transition-colors"><X size={20} /></button>
         </div>
 
         <div className="p-5 space-y-5">
-          {(item.notes || refUrl) && (
+          {(item.notes || photos.length > 0 || quoteRequest) && (
             <div className="bg-zinc-50 border border-zinc-200 rounded-lg p-3 space-y-2">
               <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Customer request</p>
+              {quoteRequest ? (
+                <p className="text-sm text-zinc-700">
+                  Customer chose: <span className="font-semibold" data-testid="customer-choice">{quoteRequestChoiceLabel(item.type)}</span>
+                </p>
+              ) : null}
               {item.notes && <p className="text-sm text-zinc-700 whitespace-pre-wrap">{item.notes}</p>}
-              {refUrl && (
-                <a href={refUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm text-brand-600 hover:underline">
-                  <ImageIcon size={14} /> View reference photo
-                </a>
+              {quoteRequest && photos.length > 0 && (
+                <div className="grid grid-cols-3 gap-2">
+                  {photos.map((path, i) => {
+                    const url = photoUrl(path)
+                    return url ? (
+                      <a key={path} href={url} target="_blank" rel="noreferrer" className="block aspect-square rounded-md overflow-hidden border border-zinc-200 bg-white" title={`Example photo ${i + 1}`}>
+                        <img src={url} alt={`Example photo ${i + 1}`} className="w-full h-full object-cover" />
+                      </a>
+                    ) : (
+                      <div key={path} className="aspect-square rounded-md border border-zinc-200 bg-white flex items-center justify-center">
+                        <ImageIcon size={16} className="text-zinc-300" />
+                      </div>
+                    )
+                  })}
+                </div>
               )}
-              <p className="text-xs text-zinc-500">
-                Customer asked to <span className="font-medium">{item.type === 'new' ? 'buy a new part' : 'paint their own part'}</span>.
-              </p>
+              {quoteRequest && photos.length === 0 && <p className="text-xs text-zinc-500">No example photos attached.</p>}
+              {!quoteRequest && photos.map((path) => {
+                const url = photoUrl(path)
+                return url ? (
+                  <a key={path} href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm text-brand-600 hover:underline">
+                    <ImageIcon size={14} /> View reference photo
+                  </a>
+                ) : null
+              })}
+              {!quoteRequest && (
+                <p className="text-xs text-zinc-500">
+                  Customer asked to <span className="font-medium">{item.type === 'new' ? 'buy a new part' : 'paint their own part'}</span>.
+                </p>
+              )}
             </div>
           )}
 
