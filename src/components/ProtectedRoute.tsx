@@ -12,7 +12,10 @@ export default function ProtectedRoute({ role, children }: Props) {
   const { user, profile, loading, profileLoading } = useAuth()
   const location = useLocation()
 
-  if (loading || profileLoading) return <LoadingScreen />
+  if (loading) return <LoadingScreen />
+  // A background profile reload (e.g. after the session refreshes when a phone
+  // returns to the app) must not unmount the open page and its unsaved state.
+  if (profileLoading && !profile) return <LoadingScreen />
   // Remember where they were going (e.g. a lead opened from a notification)
   // so signing in continues there.
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />

@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CustomPartBox, PartEntry, formatCurrency } from '../lib/supabase'
+import type { PartEditorDraft } from '../lib/quoteDraftRecovery'
 import { QuotePartOverlays, partsOnView } from './QuoteVehiclePhotos'
 import { pinNumbers } from '../lib/photoPins'
 import { Check, Square, Spline, Undo2, X } from 'lucide-react'
@@ -28,12 +29,18 @@ export default function QuoteBuildItemEditor({
   frontUrl,
   rearUrl,
   existingParts,
+  initialDraft,
+  onDraftChange,
   onCancel,
   onAdd,
 }: {
   frontUrl: string | null
   rearUrl: string | null
   existingParts: PartEntry[]
+  // Restores an item that was still being edited (e.g. after a reload).
+  initialDraft?: PartEditorDraft | null
+  // Reports the in-progress item so the quote page can keep a recovery copy.
+  onDraftChange?: (draft: PartEditorDraft) => void
   onCancel: () => void
   onAdd: (part: PartEntry) => void
 }) {
@@ -42,15 +49,25 @@ export default function QuoteBuildItemEditor({
   if (rearUrl) views.push({ view: 'rear', label: 'Rear', url: rearUrl })
   const hasPhotos = views.length > 0
 
-  const [name, setName] = useState('')
-  const [type, setType] = useState<'new' | 'send'>('send')
-  const [priceText, setPriceText] = useState('')
-  const [notes, setNotes] = useState('')
-  const [activeView, setActiveView] = useState<View>(views[0]?.view ?? 'front')
-  const [mode, setMode] = useState<'box' | 'outline'>('box')
-  const [area, setArea] = useState<CustomPartBox | null>(null)
+  const init = initialDraft ?? null
+  const [name, setName] = useState(init?.name ?? '')
+  const [type, setType] = useState<'new' | 'send'>(init?.type === 'new' ? 'new' : 'send')
+  const [priceText, setPriceText] = useState(init?.priceText ?? '')
+  const [notes, setNotes] = useState(init?.notes ?? '')
+  const [activeView, setActiveView] = useState<View>(
+    init && views.some((v) => v.view === init.activeView) ? init.activeView : (views[0]?.view ?? 'front'),
+  )
+  const [mode, setMode] = useState<'box' | 'outline'>(init?.mode === 'outline' ? 'outline' : 'box')
+  const [area, setArea] = useState<CustomPartBox | null>((init?.area as CustomPartBox | null) ?? null)
   const [draftBox, setDraftBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
-  const [outline, setOutline] = useState<Point[]>([])
+  const [outline, setOutline] = useState<Point[]>(Array.isArray(init?.outline) ? init!.outline : [])
+
+  // Keep the parent's recovery copy current as the item is edited.
+  const onDraftChangeRef = useRef(onDraftChange)
+  onDraftChangeRef.current = onDraftChange
+  useEffect(() => {
+    onDraftChangeRef.current?.({ name, type, priceText, notes, activeView, mode, area, outline })
+  }, [name, type, priceText, notes, activeView, mode, area, outline])
   const [error, setError] = useState<string | null>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
   const dragStart = useRef<Point | null>(null)
