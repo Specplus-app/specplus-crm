@@ -22,6 +22,10 @@ export function quoteRequestChoiceLabel(type: QuoteRequestChoice): string {
   return type === 'new' ? 'Supply a new part' : 'Paint my part'
 }
 
+// Optional notes and example photos a customer attaches to one gallery part, in
+// either pricing mode.
+export type PartAttachments = { notes: string; photos: string[] }
+
 // Example photos are optional. This only caps how many one part can carry.
 export const QUOTE_REQUEST_MAX_PHOTOS = 4
 
@@ -83,6 +87,65 @@ export function isQuoteRequestLead(lead: { is_custom: boolean; selected_parts: P
 export function partReferencePhotos(part: Pick<PartEntry, 'reference_image_path' | 'reference_image_paths'>): string[] {
   const all = [part.reference_image_path, ...(Array.isArray(part.reference_image_paths) ? part.reference_image_paths : [])]
   return Array.from(new Set(all.filter((p): p is string => typeof p === 'string' && p.length > 0)))
+}
+
+type AttachmentFields = Pick<PartEntry, 'notes' | 'reference_image_path' | 'reference_image_paths'>
+
+// The notes and photos already on a part, and nothing else. Used to put them
+// back when staff remove a part while editing a build and then re-add it.
+export function attachmentFieldsOf(part: PartEntry | null | undefined): AttachmentFields {
+  const out: AttachmentFields = {}
+  if (part?.notes !== undefined) out.notes = part.notes
+  if (part?.reference_image_path !== undefined) out.reference_image_path = part.reference_image_path
+  if (part?.reference_image_paths !== undefined) out.reference_image_paths = part.reference_image_paths
+  return out
+}
+
+// "Show Prices" parts are submitted exactly as configured and priced. A part
+// with notes or photos also carries them, in the same fields a quote request
+// uses; a part without them is unchanged.
+export function pricedPartEntries(parts: PartEntry[], attachments: ReadonlyMap<string, PartAttachments>): PartEntry[] {
+  return parts.map((part) => {
+    const a = attachments.get(part.id)
+    const notes = a?.notes.trim() ?? ''
+    const photos = Array.from(new Set(a?.photos ?? []))
+    return {
+      ...part,
+      ...(notes ? { notes } : {}),
+      ...(photos.length > 0 ? { reference_image_path: photos[0], reference_image_paths: photos } : {}),
+    }
+  })
+}
+
+export type GalleryTotals = {
+  parts_total: number
+  shipping_total: number
+  grand_total: number
+  estimated_lead_time_days: number
+}
+
+// The build fields of a gallery lead, for either pricing mode. The upload key,
+// which proves the request owns its photos, is sent only when there are any.
+export function galleryLeadBuild({ quoteOnly, parts, attachments, totals, uploadKey }: {
+  quoteOnly: boolean
+  parts: PartEntry[]
+  attachments: ReadonlyMap<string, PartAttachments>
+  totals: GalleryTotals
+  uploadKey: string
+}): GalleryTotals & { selected_parts: PartEntry[]; upload_key?: string } {
+  const selected_parts = quoteOnly
+    ? quoteRequestPartEntries(parts.map((p) => ({
+        id: p.id, name: p.name, type: p.type,
+        notes: attachments.get(p.id)?.notes ?? '', photo_paths: attachments.get(p.id)?.photos ?? [],
+        ship_size: p.ship_size, lead_time_days: p.lead_time_days,
+      })))
+    : pricedPartEntries(parts, attachments)
+  const hasPhotos = selected_parts.some((p) => partReferencePhotos(p).length > 0)
+  return {
+    selected_parts,
+    ...(quoteOnly ? QUOTE_REQUEST_LEAD_TOTALS : totals),
+    ...(hasPhotos ? { upload_key: uploadKey } : {}),
+  }
 }
 
 // Fields "Price this part" sets. Applying them to a part leaves its identity,

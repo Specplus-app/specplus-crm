@@ -128,7 +128,7 @@ export type PartEntry = {
   selected_options?: { id: string; name: string; price: number }[]
   notes?: string | null
   reference_image_path?: string | null
-  // Every example photo for a gallery quote request (the first is also kept in
+  // Every example photo on a gallery part, in either pricing mode (the first is also kept in
   // reference_image_path, which older screens read).
   reference_image_paths?: string[] | null
   box?: CustomPartBox | null
