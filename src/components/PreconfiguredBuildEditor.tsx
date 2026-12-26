@@ -11,6 +11,7 @@ import {
   supabase,
   VehiclePart,
 } from '../lib/supabase'
+import { attachmentFieldsOf, partReferencePhotos } from '../lib/galleryQuoteRequest'
 
 export default function PreconfiguredBuildEditor({
   lead,
@@ -94,6 +95,8 @@ export default function PreconfiguredBuildEditor({
       ship_size: source.ship_size,
       lead_time_days: source.lead_time_days,
       priced: true,
+      // Re-adding a part the customer submitted keeps their notes and photos.
+      ...attachmentFieldsOf((Array.isArray(lead.selected_parts) ? lead.selected_parts : []).find((p) => p.id === source.id)),
     }])
     setAddPartId('')
   }
@@ -231,6 +234,12 @@ export default function PreconfiguredBuildEditor({
                   <p className="text-xs text-zinc-500 mt-2">
                     Customer options: {part.selected_options.map((option) => option.name).join(', ')}
                   </p>
+                )}
+                {part.notes && (
+                  <p className="text-xs text-zinc-500 mt-2 whitespace-pre-wrap">Customer notes: {part.notes}</p>
+                )}
+                {partReferencePhotos(part).length > 0 && (
+                  <p className="text-xs text-zinc-500 mt-2">Example photos: {partReferencePhotos(part).length}</p>
                 )}
               </div>
             ))}

@@ -4,9 +4,10 @@ import { supabase, Vehicle, VehiclePart, PartGroup, PartPaintStyle, PartOption, 
 import { pickPartAtPoint } from '../lib/svgHit'
 import CustomBuildFlow from '../components/CustomBuildFlow'
 import QuoteRequestPartSheet, { type QuoteRequestDetails } from '../components/QuoteRequestPartSheet'
-import { newUploadSession } from '../lib/customerUploads'
-import { QUOTE_REQUEST_LEAD_TOTALS, quoteRequestChoiceLabel, quoteRequestPartEntries } from '../lib/galleryQuoteRequest'
-import { Shield, Car, ArrowLeft, ArrowRight, Check, Mail, Phone, User, MapPin, Send, CheckCircle2, AlertCircle, Layers, X, Palette, Plus, Clock, Calendar, Hash, Minus, Hand, RotateCcw, Upload } from 'lucide-react'
+import PartNotesAndPhotos from '../components/PartNotesAndPhotos'
+import { newUploadSession, type UploadSession } from '../lib/customerUploads'
+import { galleryLeadBuild, quoteRequestChoiceLabel, type PartAttachments } from '../lib/galleryQuoteRequest'
+import { Shield, Car, ArrowLeft, ArrowRight, Check, Mail, Phone, User, MapPin, Send, CheckCircle2, AlertCircle, Layers, X, Palette, Plus, Clock, Calendar, Hash, Minus, Hand, RotateCcw, Upload, Trash2 } from 'lucide-react'
 
 type SelectedPart = {
   id: string
@@ -61,9 +62,10 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
   const [paintStyles, setPaintStyles] = useState<PartPaintStyle[]>([])
   const [partOptions, setPartOptions] = useState<PartOption[]>([])
   const [detailPart, setDetailPart] = useState<VehiclePart | null>(null)
-  // "Request a Quote" vehicles (vehicles.quote_only): per-part choice, notes and
-  // example photos, and the request's private upload session.
-  const [requestDetails, setRequestDetails] = useState<Map<string, QuoteRequestDetails>>(new Map())
+  // Optional notes and example photos by part id, in both pricing modes, and
+  // the request's private upload session.
+  const [attachments, setAttachments] = useState<Map<string, PartAttachments>>(new Map())
+  // The part whose "Request a Quote" sheet is open (vehicles.quote_only).
   const [requestPart, setRequestPart] = useState<VehiclePart | null>(null)
   const [uploadSession, setUploadSession] = useState(newUploadSession)
   const [hoveredPartId, setHoveredPartId] = useState<string | null>(null)
@@ -171,7 +173,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
   const selectVehicle = useCallback(async (vehicle: Vehicle) => {
     setSelectedVehicle(vehicle)
     setSelectedParts(new Map())
-    setRequestDetails(new Map())
+    setAttachments(new Map())
     setRequestPart(null)
     setActiveView('front')
     const [partsRes, groupsRes] = await Promise.all([
@@ -210,20 +212,14 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
   const quoteOnly = !!selectedVehicle?.quote_only
 
   const handlePartClick = (part: VehiclePart) => {
-    // Quote-only: tapping a part opens its request sheet (add, edit or remove),
-    // so a stray tap never drops the customer's notes and photos.
-    if (quoteOnly) {
-      setRequestPart(part)
-      return
-    }
-    if (selectedParts.has(part.id)) {
-      setSelectedParts((prev) => { const next = new Map(prev); next.delete(part.id); return next })
-      return
-    }
-    setDetailPart(part)
+    // Tapping a part opens it to add, edit or remove, so a stray tap never
+    // drops the customer's notes and photos.
+    if (quoteOnly) setRequestPart(part)
+    else setDetailPart(part)
   }
 
-  const addPartToSelection = (part: VehiclePart, styleId: string | null, optionIds: string[], typeOverride?: 'new' | 'send') => {
+  // Adds the part, or updates it in place when it is already selected.
+  const savePartSelection = (part: VehiclePart, { styleId, optionIds, type: chosenType, notes, photos }: PartSelection) => {
     setSelectedParts((prev) => {
       const next = new Map(prev)
       const gName = groupName(part.group_id)
@@ -234,9 +230,9 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
       })
       const optionsTotal = selectedOptions.reduce((sum, o) => sum + o.price, 0)
       const groupBoughtNew = part.group_id
-        ? Array.from(prev.values()).some((p) => p.group_id === part.group_id && p.type === 'new')
+        ? Array.from(prev.values()).some((p) => p.id !== part.id && p.group_id === part.group_id && p.type === 'new')
         : false
-      const type = groupBoughtNew ? 'send' : (typeOverride ?? (part.allow_send_parts && part.paint_price > 0 ? 'send' : 'new'))
+      const type = groupBoughtNew ? 'send' : chosenType
       const style = styleId ? partStyles.find((s) => s.id === styleId) : null
       const paintPrice = style ? style.price : part.paint_price
       const basePrice = type === 'new' ? part.part_cost + paintPrice : paintPrice
@@ -251,6 +247,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
       })
       return next
     })
+    setAttachments((prev) => new Map(prev).set(part.id, { notes, photos }))
     setDetailPart(null)
   }
 
@@ -263,14 +260,15 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
       })
       return next
     })
-    setRequestDetails((prev) => new Map(prev).set(part.id, details))
+    setAttachments((prev) => new Map(prev).set(part.id, { notes: details.notes, photos: details.photos }))
     setRequestPart(null)
   }
 
-  const removeRequestPart = (partId: string) => {
+  const removePart = (partId: string) => {
     setSelectedParts((prev) => { const next = new Map(prev); next.delete(partId); return next })
-    setRequestDetails((prev) => { const next = new Map(prev); next.delete(partId); return next })
+    setAttachments((prev) => { const next = new Map(prev); next.delete(partId); return next })
     setRequestPart(null)
+    setDetailPart(null)
   }
 
   const handleSwapType = (partId: string) => {
@@ -319,19 +317,15 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
     setSubmitting(true)
     setError(null)
 
-    // Quote-only vehicles submit every selected part unpriced, with the
-    // customer's choice, notes and example photos, for the shop to price.
-    const requestItems = selectedList.map((p) => {
-      const d = requestDetails.get(p.id)
-      return {
-        id: p.id, name: p.name, type: d?.type ?? p.type, notes: d?.notes ?? '', photo_paths: d?.photos ?? [],
-        ship_size: p.ship_size, lead_time_days: p.lead_time_days,
-      }
+    // Notes and example photos travel with their part in both modes. Quote-only
+    // vehicles submit every part unpriced, for the shop to price.
+    const build = galleryLeadBuild({
+      quoteOnly,
+      parts: selectedList,
+      attachments,
+      totals: { parts_total: partsTotal, shipping_total: shippingTotal, grand_total: grandTotal, estimated_lead_time_days: leadTimeDays },
+      uploadKey: uploadSession.key,
     })
-    const hasPhotos = requestItems.some((it) => it.photo_paths.length > 0)
-    const pricing = quoteOnly
-      ? { selected_parts: quoteRequestPartEntries(requestItems), ...QUOTE_REQUEST_LEAD_TOTALS, ...(hasPhotos ? { upload_key: uploadSession.key } : {}) }
-      : { selected_parts: selectedList, parts_total: partsTotal, shipping_total: shippingTotal, grand_total: grandTotal, estimated_lead_time_days: leadTimeDays }
 
     const { error: insertError } = await supabase.from('leads').insert({
       shop_id: shopId,
@@ -345,7 +339,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
       vehicle_id: selectedVehicle.id,
       vehicle_name: selectedVehicle.name,
       fulfillment_mode: fulfillmentMode,
-      ...pricing,
+      ...build,
       status: 'new',
     })
 
@@ -363,7 +357,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
     setShowCheckout(false)
     setSelectedVehicle(null)
     setSelectedParts(new Map())
-    setRequestDetails(new Map())
+    setAttachments(new Map())
     setRequestPart(null)
     setUploadSession(newUploadSession())
     setDetailPart(null)
@@ -636,7 +630,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
           <>
             {/* Back to vehicle list */}
             <button
-              onClick={() => { setSelectedVehicle(null); setSelectedParts(new Map()); setRequestDetails(new Map()); setRequestPart(null) }}
+              onClick={() => { setSelectedVehicle(null); setSelectedParts(new Map()); setAttachments(new Map()); setRequestPart(null) }}
               className="flex items-center gap-2 text-sm text-slate-500 hover:text-slate-300 mb-4 transition-colors"
             >
               <ArrowLeft size={16} />
@@ -842,20 +836,17 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
                 <div className="space-y-2">
                   {selectedList.map((part) => {
                     const fullPart = parts.find((p) => p.id === part.id)
-                    const d = requestDetails.get(part.id)
-                    const photoCount = d?.photos.length ?? 0
                     return (
                       <div key={part.id} className="bg-obsidian-950/60 border border-white/5 rounded-xl p-4">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="text-sm font-medium text-slate-100 truncate">{part.name}</p>
                             <p className={`text-xs mt-0.5 font-medium ${part.type === 'new' ? 'text-blue-300' : 'text-emerald-300'}`}>{quoteRequestChoiceLabel(part.type)}</p>
-                            {d?.notes.trim() && <p className="text-xs text-slate-400 mt-1 line-clamp-2 whitespace-pre-wrap">{d.notes.trim()}</p>}
-                            {photoCount > 0 && <p className="text-xs text-slate-500 mt-1">{photoCount} example {photoCount === 1 ? 'photo' : 'photos'}</p>}
+                            <AttachmentSummary attachments={attachments.get(part.id)} />
                           </div>
                           <div className="flex items-center gap-3 flex-shrink-0">
                             <button onClick={() => fullPart && setRequestPart(fullPart)} className="text-xs font-medium text-cobalt-400 hover:text-cobalt-300 transition-colors">Edit</button>
-                            <button onClick={() => removeRequestPart(part.id)} className="text-xs text-slate-500 hover:text-red-400 transition-colors">Remove</button>
+                            <button onClick={() => removePart(part.id)} className="text-xs text-slate-500 hover:text-red-400 transition-colors">Remove</button>
                           </div>
                         </div>
                       </div>
@@ -881,6 +872,23 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
                     const allGroupIds = Array.from(new Set(selectedList.filter((p) => p.group_id).map((p) => p.group_id)))
                     const groupIsBuyNew = (gid: string | null | undefined) => selectedList.some((p) => p.group_id === gid && p.type === 'new')
 
+                    const renderAttachments = (part: SelectedPart, fullPart: VehiclePart | undefined) => {
+                      const a = attachments.get(part.id)
+                      const attached = !!a && (a.notes.trim() !== '' || a.photos.length > 0)
+                      return (
+                        <div className="mt-1.5 ml-[18px]">
+                          <AttachmentSummary attachments={a} />
+                          <button
+                            onClick={() => fullPart && setDetailPart(fullPart)}
+                            aria-label={`Edit ${part.name}`}
+                            className="mt-1 text-xs font-medium text-cobalt-400 hover:text-cobalt-300 transition-colors"
+                          >
+                            {attached ? 'Edit part, notes & photos' : 'Edit part or add notes & photos'}
+                          </button>
+                        </div>
+                      )
+                    }
+
                     const renderGroup = (gid: string | null | undefined) => {
                       const groupParts = selectedList.filter((p) => p.group_id === gid)
                       const gName = groupParts[0]?.group_name ?? 'Group'
@@ -895,37 +903,40 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
                               const fullPart = parts.find((p) => p.id === part.id)
                               const first = idx === 0
                               return (
-                                <div key={part.id} className="flex items-center justify-between bg-obsidian-950/60 border border-white/5 rounded-xl p-4">
-                                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                                    <span className={`w-2.5 h-2.5 rounded-full ${getHighlightColor(part.highlight_color ?? 'green').dot} flex-shrink-0`}></span>
-                                    <span className="text-sm font-medium truncate text-slate-100">{part.name}</span>
-                                    {first && fullPart?.allow_send_parts ? (
+                                <div key={part.id} className="bg-obsidian-950/60 border border-white/5 rounded-xl p-4">
+                                  <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                      <span className={`w-2.5 h-2.5 rounded-full ${getHighlightColor(part.highlight_color ?? 'green').dot} flex-shrink-0`}></span>
+                                      <span className="text-sm font-medium truncate text-slate-100">{part.name}</span>
+                                      {first && fullPart?.allow_send_parts ? (
+                                        <button
+                                          onClick={() => handleSwapType(part.id)}
+                                          className={`text-xs px-2 py-0.5 rounded-full font-medium transition-colors ${
+                                            part.type === 'new' ? 'bg-blue-500/15 text-blue-300' : 'bg-emerald-500/15 text-emerald-300'
+                                          }`}
+                                        >
+                                          {part.type === 'new' ? 'Buy New' : 'Paint Mine'}
+                                        </button>
+                                      ) : (
+                                        <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-amber-500/15 text-amber-300">
+                                          Paint only
+                                        </span>
+                                      )}
+                                      {!first && (
+                                        <span className="text-xs text-slate-500 italic">already purchased</span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-2 flex-shrink-0">
+                                      <span className="text-sm font-medium text-slate-200">{formatCurrency(part.price)}</span>
                                       <button
-                                        onClick={() => handleSwapType(part.id)}
-                                        className={`text-xs px-2 py-0.5 rounded-full font-medium transition-colors ${
-                                          part.type === 'new' ? 'bg-blue-500/15 text-blue-300' : 'bg-emerald-500/15 text-emerald-300'
-                                        }`}
+                                        onClick={() => removePart(part.id)}
+                                        className="text-slate-500 hover:text-red-400 transition-colors"
                                       >
-                                        {part.type === 'new' ? 'Buy New' : 'Paint Mine'}
+                                        <span className="text-xs">Remove</span>
                                       </button>
-                                    ) : (
-                                      <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-amber-500/15 text-amber-300">
-                                        Paint only
-                                      </span>
-                                    )}
-                                    {!first && (
-                                      <span className="text-xs text-slate-500 italic">already purchased</span>
-                                    )}
+                                    </div>
                                   </div>
-                                  <div className="flex items-center gap-2 flex-shrink-0">
-                                    <span className="text-sm font-medium text-slate-200">{formatCurrency(part.price)}</span>
-                                    <button
-                                      onClick={() => handlePartClick(fullPart!)}
-                                      className="text-slate-500 hover:text-red-400 transition-colors"
-                                    >
-                                      <span className="text-xs">Remove</span>
-                                    </button>
-                                  </div>
+                                  {renderAttachments(part, fullPart)}
                                 </div>
                               )
                             })}
@@ -937,28 +948,31 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
                     const renderUngrouped = (part: SelectedPart) => {
                       const fullPart = parts.find((p) => p.id === part.id)
                       return (
-                        <div key={part.id} className="flex items-center justify-between bg-obsidian-950/60 border border-white/5 rounded-xl p-4">
-                          <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <span className={`w-2.5 h-2.5 rounded-full ${getHighlightColor(part.highlight_color ?? 'green').dot} flex-shrink-0`}></span>
-                            <span className="text-sm font-medium truncate text-slate-100">{part.name}</span>
-                            {fullPart?.allow_send_parts && (
+                        <div key={part.id} className="bg-obsidian-950/60 border border-white/5 rounded-xl p-4">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <span className={`w-2.5 h-2.5 rounded-full ${getHighlightColor(part.highlight_color ?? 'green').dot} flex-shrink-0`}></span>
+                              <span className="text-sm font-medium truncate text-slate-100">{part.name}</span>
+                              {fullPart?.allow_send_parts && (
+                                <button
+                                  onClick={() => handleSwapType(part.id)}
+                                  className="text-xs px-3 py-1 rounded-full font-medium bg-cobalt-500/10 text-cobalt-400 border border-cobalt-500/30 hover:bg-cobalt-500/20 transition-colors"
+                                >
+                                  Switch to {part.type === 'new' ? 'Paint Mine' : 'Buy New'}
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 flex-shrink-0">
+                              <span className="text-sm font-medium text-slate-200">{formatCurrency(part.price)}</span>
                               <button
-                                onClick={() => handleSwapType(part.id)}
-                                className="text-xs px-3 py-1 rounded-full font-medium bg-cobalt-500/10 text-cobalt-400 border border-cobalt-500/30 hover:bg-cobalt-500/20 transition-colors"
+                                onClick={() => removePart(part.id)}
+                                className="text-slate-500 hover:text-red-400 transition-colors"
                               >
-                                Switch to {part.type === 'new' ? 'Paint Mine' : 'Buy New'}
+                                <span className="text-xs">Remove</span>
                               </button>
-                            )}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2 flex-shrink-0">
-                            <span className="text-sm font-medium text-slate-200">{formatCurrency(part.price)}</span>
-                            <button
-                              onClick={() => handlePartClick(fullPart!)}
-                              className="text-slate-500 hover:text-red-400 transition-colors"
-                            >
-                              <span className="text-xs">Remove</span>
-                            </button>
-                          </div>
+                          {renderAttachments(part, fullPart)}
                         </div>
                       )
                     }
@@ -1037,19 +1051,31 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
           partName={requestPart.name}
           shopId={shopId}
           uploadSession={uploadSession}
-          initial={requestDetails.get(requestPart.id) ?? null}
+          initial={selectedParts.has(requestPart.id)
+            ? { type: selectedParts.get(requestPart.id)!.type, notes: '', photos: [], ...attachments.get(requestPart.id) }
+            : null}
           onSave={(details) => saveRequestPart(requestPart, details)}
-          onRemove={selectedParts.has(requestPart.id) ? () => removeRequestPart(requestPart.id) : undefined}
+          onRemove={selectedParts.has(requestPart.id) ? () => removePart(requestPart.id) : undefined}
           onClose={() => setRequestPart(null)}
         />
       )}
 
       {/* Part detail modal */}
-      {detailPart && (() => {
+      {detailPart && shopId && (() => {
+        const existing = selectedParts.get(detailPart.id)
         const groupBoughtNew = !!detailPart.group_id && Array.from(selectedParts.values())
-          .some((p) => p.group_id === detailPart.group_id && p.type === 'new')
+          .some((p) => p.id !== detailPart.id && p.group_id === detailPart.group_id && p.type === 'new')
         return (
           <PartDetailModal
+            key={detailPart.id}
+            shopId={shopId}
+            uploadSession={uploadSession}
+            initial={existing ? {
+              partId: detailPart.id, type: existing.type, styleId: existing.paint_style_id ?? null,
+              optionIds: (existing.selected_options ?? []).map((o) => o.id),
+              notes: '', photos: [], ...attachments.get(detailPart.id),
+            } : null}
+            onRemove={existing ? () => removePart(detailPart.id) : undefined}
             parts={[detailPart]}
             allPaintStyles={paintStyles}
             allPartOptions={partOptions}
@@ -1057,9 +1083,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
             allowTypeChoice={detailPart.allow_send_parts && detailPart.paint_price > 0 && !groupBoughtNew}
             paintOnlyReason={groupBoughtNew ? 'You already chose to buy a new part in this set, so this part only needs the paint fee.' : null}
             onConfirm={(selections) => {
-              selections.forEach((sel) => {
-                addPartToSelection(detailPart, sel.styleId, sel.optionIds, sel.type)
-              })
+              selections.forEach((sel) => savePartSelection(detailPart, sel))
             }}
             onClose={() => setDetailPart(null)}
           />
@@ -1073,7 +1097,7 @@ export default function CustomerCustomizer({ shopIdOverride }: { shopIdOverride?
           selectedParts={selectedList}
           partsTotal={partsTotal}
           quoteOnly={quoteOnly}
-          requestDetails={requestDetails}
+          attachments={attachments}
           leadTimeDays={leadTimeDays}
           customerName={customerName}
           customerEmail={customerEmail}
@@ -1105,12 +1129,24 @@ type PartSelection = {
   styleId: string | null
   optionIds: string[]
   type: 'new' | 'send'
-}
+} & PartAttachments
 
 type PartConfigState = {
   styleId: string | null
   optionIds: Set<string>
   type: 'new' | 'send'
+} & PartAttachments
+
+// A part's notes and photo count, under its line. Nothing when it has neither.
+function AttachmentSummary({ attachments }: { attachments: PartAttachments | undefined }) {
+  const notes = attachments?.notes.trim()
+  const photoCount = attachments?.photos.length ?? 0
+  return (
+    <>
+      {notes && <p className="text-xs text-slate-400 mt-1 line-clamp-2 whitespace-pre-wrap">{notes}</p>}
+      {photoCount > 0 && <p className="text-xs text-slate-500 mt-1">{photoCount} example {photoCount === 1 ? 'photo' : 'photos'}</p>}
+    </>
+  )
 }
 
 // Pickup silhouette for the custom build card, with the door panel
@@ -1139,8 +1175,14 @@ function CustomBuildIcon() {
 }
 
 function PartDetailModal({
-  parts, allPaintStyles, allPartOptions, imageUrl, onConfirm, onClose, allowTypeChoice, paintOnlyReason
+  parts, allPaintStyles, allPartOptions, imageUrl, onConfirm, onClose, allowTypeChoice, paintOnlyReason,
+  shopId, uploadSession, initial, onRemove,
 }: {
+  shopId: string
+  uploadSession: UploadSession
+  // null when the part is being added; its saved selection when editing.
+  initial: PartSelection | null
+  onRemove?: () => void
   parts: VehiclePart[]
   allPaintStyles: PartPaintStyle[]
   allPartOptions: PartOption[]
@@ -1151,21 +1193,25 @@ function PartDetailModal({
   paintOnlyReason?: string | null
 }) {
   const [configs, setConfigs] = useState<Record<string, PartConfigState>>(() => {
-    const initial: Record<string, PartConfigState> = {}
+    const initialConfigs: Record<string, PartConfigState> = {}
     parts.forEach((part) => {
       const partStyles = allPaintStyles.filter((s) => s.part_id === part.id)
-      initial[part.id] = {
-        styleId: partStyles.length > 0 ? partStyles[0].id : null,
-        optionIds: new Set(),
+      const saved = initial?.partId === part.id ? initial : null
+      initialConfigs[part.id] = {
+        styleId: saved ? saved.styleId : partStyles.length > 0 ? partStyles[0].id : null,
+        optionIds: new Set(saved?.optionIds),
+        notes: saved?.notes ?? '',
+        photos: saved?.photos ?? [],
         type: paintOnlyReason
           ? 'send'
-          : allowTypeChoice
+          : saved ? saved.type : allowTypeChoice
             ? (part.allow_send_parts && part.paint_price > 0 ? 'send' : 'new')
             : 'new',
       }
     })
-    return initial
+    return initialConfigs
   })
+  const [uploading, setUploading] = useState(false)
 
   const partTotals = parts.map((part) => {
     const cfg = configs[part.id]
@@ -1204,6 +1250,8 @@ function PartDetailModal({
         styleId: cfg.styleId,
         optionIds: Array.from(cfg.optionIds),
         type: cfg.type,
+        notes: cfg.notes,
+        photos: cfg.photos,
       }
     })
     onConfirm(selections)
@@ -1347,9 +1395,29 @@ function PartDetailModal({
                     </div>
                   </div>
                 )}
+
+                <PartNotesAndPhotos
+                  shopId={shopId}
+                  uploadSession={uploadSession}
+                  notes={cfg.notes}
+                  onNotesChange={(notes) => updateConfig(part.id, { notes })}
+                  photos={cfg.photos}
+                  setPhotos={(next) => setConfigs((prev) => {
+                    const current = prev[part.id]
+                    return { ...prev, [part.id]: { ...current, photos: typeof next === 'function' ? next(current.photos) : next } }
+                  })}
+                  uploading={uploading}
+                  setUploading={setUploading}
+                />
               </div>
             )
           })}
+
+          {onRemove && (
+            <button type="button" onClick={onRemove} className="flex items-center gap-1.5 text-sm font-medium text-red-300 hover:text-red-200 transition-colors">
+              <Trash2 size={15} /> Remove from build
+            </button>
+          )}
 
           <div className="flex items-center justify-between pt-3 border-t border-white/10">
             <div>
@@ -1358,10 +1426,11 @@ function PartDetailModal({
             </div>
             <button
               onClick={handleConfirm}
-              className="bg-metallic-gradient text-white font-semibold text-sm rounded-xl px-5 py-2.5 shadow-glow-blue hover:brightness-110 transition-all flex items-center gap-2"
+              disabled={uploading}
+              className="bg-metallic-gradient text-white font-semibold text-sm rounded-xl px-5 py-2.5 shadow-glow-blue hover:brightness-110 disabled:opacity-50 disabled:hover:brightness-100 transition-all flex items-center gap-2"
             >
-              <Plus size={16} />
-              Add to Build
+              {initial ? <Check size={16} /> : <Plus size={16} />}
+              {initial ? 'Save' : 'Add to Build'}
             </button>
           </div>
         </div>
@@ -1371,7 +1440,7 @@ function PartDetailModal({
 }
 
 function CheckoutModal({
-  shop, selectedParts, partsTotal, quoteOnly, requestDetails, leadTimeDays,
+  shop, selectedParts, partsTotal, quoteOnly, attachments, leadTimeDays,
   customerName, customerEmail, customerPhone, customerState, customerAddress, paintCode, targetStartDate, fulfillmentMode,
   onNameChange, onEmailChange, onPhoneChange, onStateChange, onAddressChange, onTargetStartDateChange, onFulfillmentChange,
   onSubmit, onClose, submitting, error,
@@ -1380,7 +1449,7 @@ function CheckoutModal({
   selectedParts: SelectedPart[]
   partsTotal: number
   quoteOnly: boolean
-  requestDetails: Map<string, QuoteRequestDetails>
+  attachments: Map<string, PartAttachments>
   leadTimeDays: number
   customerName: string
   customerEmail: string
@@ -1424,8 +1493,7 @@ function CheckoutModal({
           <div className="bg-white/5 border border-white/10 rounded-xl p-3 mb-4">
             <p className="text-xs text-slate-500 mb-2">Parts to quote</p>
             {selectedParts.map((part) => {
-              const d = requestDetails.get(part.id)
-              const photoCount = d?.photos.length ?? 0
+              const photoCount = attachments.get(part.id)?.photos.length ?? 0
               return (
                 <div key={part.id} className="py-1 flex justify-between gap-3 text-sm">
                   <span className="text-slate-300 min-w-0 truncate">{part.name}</span>
@@ -1468,6 +1536,7 @@ function CheckoutModal({
                           ))}
                         </ul>
                       )}
+                      <div className="ml-4"><AttachmentSummary attachments={attachments.get(part.id)} /></div>
                     </div>
                   ))}
                 </div>
@@ -1490,6 +1559,7 @@ function CheckoutModal({
                     ))}
                   </ul>
                 )}
+                <div className="ml-4"><AttachmentSummary attachments={attachments.get(part.id)} /></div>
               </div>
             )
 

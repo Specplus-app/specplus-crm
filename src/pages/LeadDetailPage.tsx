@@ -592,7 +592,7 @@ export default function LeadDetailPage() {
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline mt-0.5 ml-5"
                         >
-                          <ImageIcon size={12} /> {isQuoteRequestPart(part) ? `View example photo${photos.length > 1 ? ` ${i + 1}` : ''}` : 'View reference photo'}
+                          <ImageIcon size={12} /> {!lead.is_custom ? `View example photo${photos.length > 1 ? ` ${i + 1}` : ''}` : 'View reference photo'}
                         </a>
                       )
                     })
